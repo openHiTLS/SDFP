@@ -1,0 +1,198 @@
+#include <string.h>
+
+#include "bsl_sal.h"
+#include "crypt_types.h"
+#include "crypt_errno.h"
+#include "crypt_eal_md.h"
+
+#include "provider.h"
+#include "bsl_bytes.h"
+#include "crypt_utils.h"
+#include "rsa_local.h"
+#include "log.h"
+
+static int32_t EncryptInputCheck(const CRYPT_RSA_Ctx *ctx, const uint8_t *input, uint32_t inputLen,
+    const uint8_t *out, const uint32_t *outLen)
+{
+    if (ctx == NULL || (input == NULL && inputLen != 0) || out == NULL || outLen == NULL) {
+        return CRYPT_NULL_INPUT;
+    }
+    if (ctx->PublicKey == NULL && ctx->KeyIndex == 0) {
+        // Check whether the public key information exists.
+        return CRYPT_RSA_NO_KEY_INFO;
+    }
+    // Check whether the length of the out is sufficient to place the encryption information.
+    uint32_t bits = CRYPT_RSA_GetBits_ex(ctx);
+    if ((*outLen) < BN_BITS_TO_BYTES(bits)) { 
+        return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
+    }
+    if (inputLen > BN_BITS_TO_BYTES(bits)) {
+        return CRYPT_RSA_ERR_ENC_BITS;
+    }
+    return CRYPT_SUCCESS;
+}
+
+static int32_t CRYPT_RSA_Encrypt(CRYPT_RSA_Ctx *ctx, const uint8_t *data, uint32_t dataLen,
+    uint8_t *out, uint32_t *outLen)
+{
+    uint32_t bits, padLen;
+    uint8_t *pad = NULL;
+    int32_t ret = EncryptInputCheck(ctx, data, dataLen, out, outLen);
+    // The static function has pushed an error. The push error is not repeated here.
+    if (ret != CRYPT_SUCCESS) {
+        return ret;
+    }
+    bits = CRYPT_RSA_GetBits_ex(ctx);
+    padLen = BN_BITS_TO_BYTES(bits);
+    pad = BSL_SAL_Malloc(padLen);
+    if (pad == NULL) {
+        return CRYPT_MEM_ALLOC_FAIL;
+    }
+
+    switch (ctx->pad.type) {
+        case RSAES_PKCSV15_TLS:
+        case RSAES_PKCSV15:
+            ret = CRYPT_RSA_SetPkcsV15Type2_ex(ctx, data, dataLen, pad, padLen);
+            if (ret != CRYPT_SUCCESS) {
+                goto EXIT;
+            }
+            break;
+        case RSAES_OAEP:
+            ret = CRYPT_RSA_SetPkcs1Oaep_ex(ctx, data, dataLen, pad, padLen);
+            if (ret != CRYPT_SUCCESS) {
+                goto EXIT;
+            }
+            break;
+        case RSA_NO_PAD:
+            if (dataLen != padLen) {
+                ret = CRYPT_RSA_ERR_ENC_INPUT_NOT_ENOUGH;
+                goto EXIT;
+            }
+            (void)memcpy(pad, data, dataLen);
+            break;
+        default:
+            ret = CRYPT_RSA_PAD_NO_SET_ERROR;
+            goto EXIT;
+    }
+    if (ctx->KeyIndex != 0) {
+        ret = SDF_InternalPublicKeyOperation_RSA(ctx->hSessionHandle, ctx->KeyIndex,
+                (unsigned char *)pad, padLen, out, outLen);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_InternalPublicKeyOperation_RSA error, ret = %08x", ret);
+            ret = CRYPT_RSA_NOR_VERIFY_FAIL;
+            goto EXIT;
+        }
+    } else {
+        ret = SDF_ExternalPublicKeyOperation_RSA(ctx->hSessionHandle, ctx->PublicKey,
+                (unsigned char *)pad, padLen, out, outLen);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_ExternalPublicKeyOperation_RSA error, ret = %08x", ret);
+            ret = CRYPT_RSA_NOR_VERIFY_FAIL;
+            goto EXIT;
+        }
+    }
+    ret = CRYPT_SUCCESS;
+EXIT:
+    (void)memset(pad, 0, padLen);
+    BSL_SAL_FREE(pad);
+    return ret;
+}
+
+static int32_t DecryptInputCheck(const CRYPT_RSA_Ctx *ctx, const uint8_t *data, uint32_t dataLen,
+    const uint8_t *out, const uint32_t *outLen)
+{
+    if (ctx == NULL || data == NULL || out == NULL || outLen == NULL) {
+        return CRYPT_NULL_INPUT;
+    }
+    if (ctx->PrivateKey == NULL && ctx->KeyIndex == 0) {
+        // Check whether the private key information exists.
+        return CRYPT_RSA_NO_KEY_INFO;
+    }
+
+    uint32_t bits = CRYPT_RSA_GetBits_ex(ctx);
+    if (dataLen != BN_BITS_TO_BYTES(bits)) {
+        return CRYPT_RSA_ERR_DEC_BITS;
+    }
+    return CRYPT_SUCCESS;
+}
+
+static int32_t CRYPT_RSA_Decrypt(CRYPT_RSA_Ctx *ctx, const uint8_t *data, uint32_t dataLen, uint8_t *out, uint32_t *outLen)
+{
+    uint8_t *pad = NULL;
+    int32_t ret = DecryptInputCheck(ctx, data, dataLen, out, outLen);
+    // The static function has pushed an error. The push error is not repeated here.
+    if (ret != CRYPT_SUCCESS) {
+        return ret;
+    }
+    uint32_t bits = CRYPT_RSA_GetBits_ex(ctx);
+    uint32_t padLen = BN_BITS_TO_BYTES(bits);
+    pad = BSL_SAL_Malloc(padLen);
+    if (pad == NULL) {
+        return CRYPT_MEM_ALLOC_FAIL;
+    }
+
+    if (ctx->KeyIndex != 0) {
+        ret = SDF_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex,
+                (unsigned char *)DEFAULT_PASS, DEFAULT_PASS_LEN);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_GetPrivateKeyAccessRight error, ret = %08x", ret);
+            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            goto EXIT;
+        }
+        ret = SDF_InternalPrivateKeyOperation_RSA(ctx->hSessionHandle, ctx->KeyIndex,
+                (unsigned char *)data, dataLen, pad, &padLen);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_InternalPrivateKeyOperation_RSA error, ret = %08x", ret);
+            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            goto EXIT;
+        }
+        ret = SDF_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_ReleasePrivateKeyAccessRight error, ret = %08x", ret);
+            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            goto EXIT;
+        }
+    } else {
+        ret = SDF_ExternalPrivateKeyOperation_RSA(ctx->hSessionHandle, ctx->PrivateKey,
+                (unsigned char *)data, dataLen, pad, &padLen);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_ExternalPrivateKeyOperation_RSA error, ret = %08x", ret);
+            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            goto EXIT;
+        }
+    }
+
+    switch (ctx->pad.type) {
+        case RSAES_OAEP:
+            ret = CRYPT_RSA_VerifyPkcs1Oaep_ex(&ctx->pad.para.oaep, pad, padLen, ctx->label.data, ctx->label.len,
+                out, outLen);
+            break;
+        case RSAES_PKCSV15:
+            ret = CRYPT_RSA_VerifyPkcsV15Type2_ex(pad, padLen, out, outLen);
+            break;
+        case RSAES_PKCSV15_TLS:
+            ret = CRYPT_RSA_VerifyPkcsV15Type2TLS_ex(pad, padLen, out, outLen);
+            break;
+        case RSA_NO_PAD:
+            if (padLen > *outLen) {
+                ret = CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
+                goto EXIT;
+            }
+            memcpy(out, pad, padLen);
+            *outLen = padLen;
+            break;
+        default:
+            ret = CRYPT_RSA_PAD_NO_SET_ERROR;
+            break;
+    }
+EXIT:
+    BSL_SAL_CleanseData(pad, padLen);
+    BSL_SAL_FREE(pad);
+    return ret;
+}
+
+const CRYPT_EAL_Func g_EalAsymCipherRsa[] = {
+    {CRYPT_EAL_IMPLPKEYCIPHER_ENCRYPT, (CRYPT_EAL_ImplPkeyEncrypt)CRYPT_RSA_Encrypt},
+    {CRYPT_EAL_IMPLPKEYCIPHER_DECRYPT, (CRYPT_EAL_ImplPkeyDecrypt)CRYPT_RSA_Decrypt},
+    CRYPT_EAL_FUNC_END
+};

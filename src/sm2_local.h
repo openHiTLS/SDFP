@@ -1,0 +1,63 @@
+#ifndef SM2_LOCAL_H
+#define SM2_LOCAL_H
+
+#include "SDF.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
+#define SM2_MAX_ID_BITS 65535
+#define SM2_MAX_ID_LENGTH (SM2_MAX_ID_BITS / 8)
+#define SM3_MD_SIZE 32
+#define SM2_POINT_SINGLE_COORDINATE_LEN 32
+#define SM2_POINT_COORDINATE_LEN 65
+
+typedef struct {
+    uint32_t KeyIndex;
+    ECCrefPublicKey *PublicKey;
+    ECCrefPrivateKey *PrivateKey;
+    uint8_t *userId;   // User ID
+    uint32_t userIdLen;   // the length of User ID
+
+    void *hDeviceHandle;
+    void *hSessionHandle;
+} CRYPT_SM2_Ctx;
+
+/**
+ * @ingroup sm2
+ * @brief sm2 Obtain the key length.
+ *
+ * @param ctx [IN] sm2 context structure
+ *
+ * @retval 0        The input is incorrect or the corresponding key structure does not contain valid key length.
+ * @retval uint32_t Valid key length
+ */
+uint32_t CRYPT_SM2_GetBits_ex(const CRYPT_SM2_Ctx *ctx);
+
+/**
+ * @ingroup sm2
+ * @brief sm2 obtain the length of the signature data, in bytes.
+ *
+ * @param ctx [IN] sm2 context structure
+ *
+ * @retval 0        The input is incorrect or the corresponding key structure does not contain valid parameter data.
+ * @retval uint32_t Length required for valid signature data
+ */
+uint32_t CRYPT_SM2_GetSignLen_ex(const CRYPT_SM2_Ctx *ctx);
+
+/**
+ * @ingroup sm2
+ * @brief sm2 get security bits
+ *   
+ * @param ctx [IN] sm2 Context structure
+ *       
+ * @retval security bits
+ */
+int32_t CRYPT_SM2_GetSecBits_ex(const CRYPT_SM2_Ctx *ctx);
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
+
+#endif // SM2_LOCAL_H
