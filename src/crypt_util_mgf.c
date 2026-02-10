@@ -1,0 +1,67 @@
+#include <string.h>
+
+#include "bsl_sal.h"
+#include "crypt_types.h"
+#include "crypt_errno.h"
+#include "crypt_eal_md.h"
+#include "crypt_eal_implprovider.h"
+
+#include "crypt_utils.h"
+
+#define UINT32_SIZE     4
+#define HASH_MAX_MDSIZE (64)
+
+// outlen should be hash len
+int32_t CRYPT_CalcHash_ex(CRYPT_MD_AlgId id, const CRYPT_ConstData *hashData, uint32_t size,
+        uint8_t *out, uint32_t *outlen)
+{
+    CRYPT_EAL_MdCTX *mdCtx = CRYPT_EAL_MdNewCtx(id);
+    if (mdCtx == NULL) {
+        return CRYPT_MEM_ALLOC_FAIL;
+    }
+    int32_t ret = CRYPT_EAL_MdInit(mdCtx);
+    if (ret != CRYPT_SUCCESS) {
+        goto EXIT;
+    }
+    for (uint32_t i = 0; i < size; i++) {
+        ret = CRYPT_EAL_MdUpdate(mdCtx, hashData[i].data, hashData[i].len);
+        if (ret != CRYPT_SUCCESS) {
+            goto EXIT;
+        }
+    }
+    ret = CRYPT_EAL_MdFinal(mdCtx, out, outlen);
+EXIT:
+    CRYPT_EAL_MdFreeCtx(mdCtx);
+    return ret;
+}
+
+int32_t CRYPT_Mgf1_ex(CRYPT_MD_AlgId id, const uint8_t *seed, const uint32_t seedLen,
+    uint8_t *mask, uint32_t maskLen)
+{
+    uint32_t hashLen = CRYPT_EAL_MdGetDigestSize(id);
+    if (hashLen > HASH_MAX_MDSIZE) {
+        return CRYPT_RSA_ERR_INPUT_VALUE;
+    }
+    uint8_t md[HASH_MAX_MDSIZE];
+    uint8_t counter[UINT32_SIZE];
+
+    const CRYPT_ConstData hashData[] = {
+        {seed, seedLen}, // mgfSeed
+        {counter, sizeof(counter)} // counter
+    };
+    int32_t ret = CRYPT_RSA_ERR_INPUT_VALUE;
+    uint32_t i, outLen, partLen;
+    for (i = 0, outLen = 0; outLen < maskLen; i++, outLen += partLen) {
+        PUT_UINT32_BE(i, counter, 0);
+        ret = CRYPT_CalcHash_ex(id, hashData, sizeof(hashData) / sizeof(hashData[0]), md, &hashLen);
+        if (ret != CRYPT_SUCCESS) {
+            goto EXIT;
+        }
+        // Output the leading maskLen octets of T as the octet string mask
+        partLen = (outLen + hashLen <= maskLen) ? hashLen : (maskLen - outLen);
+        memcpy(mask + outLen, md, partLen);
+    }
+EXIT:
+    BSL_SAL_CleanseData(md, sizeof(md));
+    return ret;
+}

@@ -1,0 +1,188 @@
+#include <string.h>
+
+#include "bsl_list.h"
+#include "crypt_errno.h"
+#include "crypt_eal_implprovider.h"
+
+#include "provider.h"
+#include "sm2_local.h"
+#include "crypt_encode_internal.h"
+#include "log.h"
+
+static int32_t EncryptInputCheck(const CRYPT_SM2_Ctx *ctx, const uint8_t *data, uint32_t datalen,
+    const uint8_t *out, const uint32_t *outlen)
+{
+    // 0-length plaintext encryption is not supported.
+    if (ctx == NULL || data == NULL || datalen == 0 || out == NULL || outlen == NULL || *outlen == 0) {
+        return CRYPT_NULL_INPUT;
+    }
+    uint32_t encodeLen = 0;
+    int32_t ret = CRYPT_EAL_GetSm2EncryptDataEncodeLen_ex(SM2_POINT_SINGLE_COORDINATE_LEN, SM2_POINT_SINGLE_COORDINATE_LEN,
+        SM3_MD_SIZE, datalen, &encodeLen);
+    if (ret != CRYPT_SUCCESS) {
+        return ret;
+    }
+    if (*outlen < encodeLen) {
+        return CRYPT_SM2_BUFF_LEN_NOT_ENOUGH;
+    }
+    if (ctx->KeyIndex == 0 && ctx->PublicKey == NULL) {
+        return CRYPT_SM2_NO_PUBKEY;
+    }
+    return CRYPT_SUCCESS;
+}
+
+static int32_t CRYPT_SM2_Encrypt(CRYPT_SM2_Ctx *ctx, const uint8_t *data, uint32_t datalen, uint8_t *out, uint32_t *outlen)
+{
+    ECCCipher *pucEncData = NULL;
+
+    int32_t ret = EncryptInputCheck(ctx, data, datalen, out, outlen);
+    if (ret != CRYPT_SUCCESS) {
+        LOG_ERROR("EncryptInputCheck error, ret = %08x", ret);
+        return ret;
+    }
+
+    pucEncData = BSL_SAL_Calloc(1u, sizeof(ECCCipher) + datalen);
+    if (pucEncData == NULL) {
+        LOG_ERROR("BSL_SAL_Calloc error, datalen = %d", datalen);
+        return CRYPT_MEM_ALLOC_FAIL;
+    }
+
+    // support key index and external key both
+    if (ctx->KeyIndex != 0) {
+        ret = SDF_InternalEncrypt_ECC(ctx->hSessionHandle, ctx->KeyIndex,
+                (unsigned char *)data, datalen, pucEncData);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_InternalEncrypt_ECC error, ret = %08x", ret);
+            BSL_SAL_Free(pucEncData);
+            return CRYPT_SM2_INVALID_PRVKEY;
+        }
+    } else {
+        ret = SDF_ExternalEncrypt_ECC(ctx->hSessionHandle, SGD_SM2_3, ctx->PublicKey,
+                (unsigned char *)data, datalen, pucEncData);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_ExternalEncrypt_ECC error, ret = %08x", ret);
+            BSL_SAL_Free(pucEncData);
+            return CRYPT_SM2_INVALID_PRVKEY;
+        }
+    }
+
+    CRYPT_SM2_EncryptData encData = {
+        .x = pucEncData->x + sizeof(pucEncData->x) - SM2_POINT_SINGLE_COORDINATE_LEN,
+        .xLen = SM2_POINT_SINGLE_COORDINATE_LEN,
+        .y = pucEncData->y + sizeof(pucEncData->y) - SM2_POINT_SINGLE_COORDINATE_LEN,
+        .yLen = SM2_POINT_SINGLE_COORDINATE_LEN,
+        .hash = pucEncData->M,   .hashLen = sizeof(pucEncData->M),
+        .cipher = pucEncData->C, .cipherLen = pucEncData->L,
+    };
+
+    ret = CRYPT_EAL_EncodeSm2EncryptData_ex(&encData, out, outlen);
+    if (ret != CRYPT_SUCCESS) {
+        LOG_ERROR("CRYPT_EAL_EncodeSm2EncryptData error, ret = %08x", ret);
+        BSL_SAL_Free(pucEncData);
+        return ret;
+    }
+
+    BSL_SAL_Free(pucEncData);
+    return CRYPT_SUCCESS;
+}
+
+static int32_t DecryptInputCheck(const CRYPT_SM2_Ctx *ctx, const uint8_t *data, uint32_t datalen,
+    const uint8_t *out, const uint32_t *outlen)
+{
+    // 0-length plaintext decryption is not supported.
+    if (ctx == NULL || data == NULL || datalen == 0 || out == NULL || outlen == NULL || *outlen == 0) {
+        return CRYPT_NULL_INPUT;
+    }
+    if (ctx->KeyIndex == 0 && ctx->PrivateKey == NULL) {
+        return CRYPT_SM2_NO_PRVKEY;
+    }
+    return CRYPT_SUCCESS;
+}
+
+static int32_t DecodeEncryptData(const uint8_t *data, uint32_t datalen, ECCCipher *pucEncData)
+{
+    CRYPT_SM2_EncryptData encData = {
+        .x = pucEncData->x + sizeof(pucEncData->x) - SM2_POINT_SINGLE_COORDINATE_LEN,
+        .xLen = SM2_POINT_SINGLE_COORDINATE_LEN,
+        .y = pucEncData->y + sizeof(pucEncData->y) - SM2_POINT_SINGLE_COORDINATE_LEN,
+        .yLen = SM2_POINT_SINGLE_COORDINATE_LEN,
+        .hash = pucEncData->M,   .hashLen = sizeof(pucEncData->M),
+        .cipher = pucEncData->C, .cipherLen = datalen,
+    };
+
+    int32_t ret = CRYPT_EAL_DecodeSm2EncryptData_ex(data, datalen, &encData);
+    if (ret != CRYPT_SUCCESS) {
+        return ret;
+    }
+
+    pucEncData->L = encData.cipherLen;
+    return CRYPT_SUCCESS;
+}
+
+static int32_t CRYPT_SM2_Decrypt(CRYPT_SM2_Ctx *ctx, const uint8_t *data, uint32_t datalen, uint8_t *out, uint32_t *outlen)
+{
+    ECCCipher *pucEncData = NULL;
+
+    // take out the c1
+    int32_t ret = DecryptInputCheck(ctx, data, datalen, out, outlen);
+    if (ret != CRYPT_SUCCESS) {
+        LOG_ERROR("DecryptInputCheck error, ret = %08x", ret);
+        return ret;
+    }
+
+    pucEncData = BSL_SAL_Calloc(1u, sizeof(ECCCipher) + datalen);
+    if (pucEncData == NULL) {
+        LOG_ERROR("BSL_SAL_Calloc error, datalen = %d", datalen);
+        return CRYPT_MEM_ALLOC_FAIL;
+    }
+
+    ret = DecodeEncryptData(data, datalen, pucEncData);
+    if (ret != CRYPT_SUCCESS) {
+        LOG_ERROR("DecodeEncryptData error, ret = %08x", ret);
+        BSL_SAL_Free(pucEncData);
+        return ret;
+    }
+    if (*outlen < pucEncData->L) {
+        LOG_ERROR("*outlen error, *outlen = %d", *outlen);
+        BSL_SAL_Free(pucEncData);
+        return CRYPT_SM2_BUFF_LEN_NOT_ENOUGH;
+    }
+
+    // Note that the decryption function is not included in GM/T 0018.
+    // support key index and external key both
+    if (ctx->KeyIndex != 0) {
+        ret = SDF_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex,
+                (unsigned char *)DEFAULT_PASS, DEFAULT_PASS_LEN);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_GetPrivateKeyAccessRight error, ret = %08x", ret);
+            return CRYPT_SM2_INVALID_PRVKEY;
+        }
+        ret = SDF_InternalDecrypt_ECC(ctx->hSessionHandle, ctx->KeyIndex, pucEncData, out, outlen);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_InternalDecrypt_ECC error, ret = %08x", ret);
+            BSL_SAL_Free(pucEncData);
+            return CRYPT_SM2_DECRYPT_FAIL;
+        }
+        ret = SDF_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_ReleasePrivateKeyAccessRight error, ret = %08x", ret);
+            return CRYPT_SM2_INVALID_PRVKEY;
+        }
+    } else {
+        ret = SDF_ExternalDecrypt_ECC(ctx->hSessionHandle, SGD_SM2_3, ctx->PrivateKey, pucEncData, out, outlen);
+        if (ret != SDR_OK) {
+            LOG_ERROR("SDF_ExternalDecrypt_ECC error, ret = %08x", ret);
+            BSL_SAL_Free(pucEncData);
+            return CRYPT_SM2_DECRYPT_FAIL;
+        }
+    }
+
+    BSL_SAL_Free(pucEncData);
+    return CRYPT_SUCCESS;
+}
+
+const CRYPT_EAL_Func g_EalAsymCipherSm2[] = {
+    {CRYPT_EAL_IMPLPKEYCIPHER_ENCRYPT, (CRYPT_EAL_ImplPkeyEncrypt)CRYPT_SM2_Encrypt},
+    {CRYPT_EAL_IMPLPKEYCIPHER_DECRYPT, (CRYPT_EAL_ImplPkeyDecrypt)CRYPT_SM2_Decrypt},
+    CRYPT_EAL_FUNC_END
+};
