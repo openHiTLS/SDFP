@@ -94,7 +94,8 @@ static int32_t CRYPT_RSA_SignData(CRYPT_RSA_Ctx *ctx, const uint8_t *data, uint3
 
     if (ctx->KeyIndex != 0) {
         ret = SDF_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex,
-                (unsigned char *)DEFAULT_PASS, DEFAULT_PASS_LEN);
+                ctx->pass != NULL ? ctx->pass : (unsigned char *)DEFAULT_PASS,
+                ctx->pass != NULL ? ctx->passLen : DEFAULT_PASS_LEN);
         if (ret != SDR_OK) {
             LOG_ERROR("SDF_GetPrivateKeyAccessRight error, ret = %08x", ret);
             ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
@@ -104,6 +105,7 @@ static int32_t CRYPT_RSA_SignData(CRYPT_RSA_Ctx *ctx, const uint8_t *data, uint3
                 pad, padLen, sign, signLen);
         if (ret != SDR_OK) {
             LOG_ERROR("SDF_InternalPrivateKeyOperation_RSA error, ret = %08x", ret);
+            (void)SDF_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
             ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
             goto EXIT;
         }

@@ -14,7 +14,6 @@
 
 static void *CRYPT_SM2_NewCtxEx(CRYPT_EAL_ProvCtx *provCtx, int32_t algId)
 {
-    (void)provCtx;
     CRYPT_SM2_Ctx *ctx = NULL;
     void *hDeviceHandle = NULL;
     void *hSessionHandle = NULL;
@@ -44,6 +43,19 @@ static void *CRYPT_SM2_NewCtxEx(CRYPT_EAL_ProvCtx *provCtx, int32_t algId)
     }
     ctx->hSessionHandle = hSessionHandle;
     ctx->hDeviceHandle = hDeviceHandle;
+
+    /* Copy password from provider context if available */
+    if (provCtx != NULL && provCtx->pass != NULL && provCtx->passLen > 0) {
+        ctx->pass = BSL_SAL_Malloc(provCtx->passLen);
+        if (ctx->pass == NULL) {
+            SDF_CloseSession(hSessionHandle);
+            SDF_CloseDevice(hDeviceHandle);
+            BSL_SAL_Free(ctx);
+            return NULL;
+        }
+        memcpy(ctx->pass, provCtx->pass, provCtx->passLen);
+        ctx->passLen = provCtx->passLen;
+    }
 
     return ctx;
 }
@@ -239,6 +251,10 @@ static void CRYPT_SM2_FreeCtx(CRYPT_SM2_Ctx *ctx)
     BSL_SAL_FREE(ctx->userId);
     BSL_SAL_FREE(ctx->PublicKey);
     BSL_SAL_FREE(ctx->PrivateKey);
+    if (ctx->pass != NULL) {
+        (void)memset(ctx->pass, 0, ctx->passLen);
+        BSL_SAL_Free(ctx->pass);
+    }
     SDF_CloseSession(ctx->hSessionHandle);
     SDF_CloseDevice(ctx->hDeviceHandle);
     BSL_SAL_FREE(ctx);
@@ -292,6 +308,15 @@ static CRYPT_SM2_Ctx *CRYPT_SM2_DupCtx(CRYPT_SM2_Ctx *ctx)
     }
     newCtx->KeyIndex = ctx->KeyIndex;
 
+    if (ctx->pass != NULL && ctx->passLen > 0) {
+        newCtx->pass = BSL_SAL_Malloc(ctx->passLen);
+        if (newCtx->pass == NULL) {
+            goto ERR;
+        }
+        memcpy(newCtx->pass, ctx->pass, ctx->passLen);
+        newCtx->passLen = ctx->passLen;
+    }
+
     return newCtx;
 ERR:
     CRYPT_SM2_FreeCtx(newCtx);
@@ -300,26 +325,15 @@ ERR:
 
 static int32_t CRYPT_SM2_Check(uint32_t checkType, const CRYPT_SM2_Ctx *pkey1, const CRYPT_SM2_Ctx *pkey2)
 {
-    int32_t ret;
+    (void)pkey1;
+    (void)pkey2;
     switch (checkType) {
         case CRYPT_PKEY_CHECK_KEYPAIR:
-            if (pkey1 == NULL || pkey2 == NULL) {
-                return CRYPT_NULL_INPUT;
-            }
-            // TODO
-            ret = CRYPT_SUCCESS;
-            break;
         case CRYPT_PKEY_CHECK_PRVKEY:
-            if (pkey1 == NULL) {
-                return CRYPT_NULL_INPUT;
-            }
-            // TODO
-            ret = CRYPT_SUCCESS;
-            break;
+            return CRYPT_NOT_SUPPORT;
         default:
             return CRYPT_INVALID_ARG;
     }
-    return ret; // may be other error occurred.
 }
 
 static int32_t CRYPT_SM2_Cmp(const CRYPT_SM2_Ctx *a, const CRYPT_SM2_Ctx *b)
@@ -418,6 +432,13 @@ static int32_t CRYPT_SM2_Ctrl(CRYPT_SM2_Ctx *ctx, int32_t opt, void *val, uint32
         case CRYPT_CTRL_SET_SM2_USER_ID:
             ret = CtrlUserId(ctx, val, len);
             break;
+        case CRYPT_PARAM_SDF_KEY_INDEX:
+            if (val == NULL || len != sizeof(uint32_t)) {
+                return CRYPT_INVALID_ARG;
+            }
+            ctx->KeyIndex = *(uint32_t *)val;
+            ret = CRYPT_SUCCESS;
+            break;
         default:
             ret = CRYPT_SM2_ERR_UNSUPPORTED_CTRL_OPTION;
             break;
@@ -431,6 +452,13 @@ static int32_t CRYPT_SM2_Import(CRYPT_SM2_Ctx *ctx, const BSL_Param *params)
         return CRYPT_NULL_INPUT;
     }
     int32_t ret;
+
+    /* Check for dedicated KeyIndex parameter first */
+    const BSL_Param *keyIdx = BSL_PARAM_FindConstParam(params, CRYPT_PARAM_SDF_KEY_INDEX);
+    if (keyIdx != NULL && keyIdx->value != NULL && keyIdx->valueLen == sizeof(uint32_t)) {
+        ctx->KeyIndex = *(const uint32_t *)keyIdx->value;
+    }
+
     const BSL_Param *prv = BSL_PARAM_FindConstParam(params, CRYPT_PARAM_EC_PRVKEY);
     const BSL_Param *pub = BSL_PARAM_FindConstParam(params, CRYPT_PARAM_EC_PUBKEY);
     if (prv != NULL) {
@@ -456,13 +484,20 @@ static int32_t CRYPT_SM2_Export(const CRYPT_SM2_Ctx *ctx, BSL_Param *params)
     }
     uint32_t index = 0;
     uint8_t prvkey[32] = {0};
-    uint8_t pubkey[32] = {0};
+    uint8_t pubkey[65] = {0};
+    uint32_t keyIndex = ctx->KeyIndex;
     CRYPT_EAL_ProcessFuncCb processCb = NULL;
     void *args = NULL;
-    BSL_Param sm2Params[3] = {0};
+    BSL_Param sm2Params[4] = {0};
     int32_t ret = CRYPT_GetPkeyProcessParams_ex(params, &processCb, &args);
     if (ret != CRYPT_SUCCESS) {
         return ret;
+    }
+    if (ctx->KeyIndex != 0) {
+        (void)BSL_PARAM_InitValue(&sm2Params[index], CRYPT_PARAM_SDF_KEY_INDEX,
+            BSL_PARAM_TYPE_UINT32, &keyIndex, sizeof(keyIndex));
+        sm2Params[index].useLen = sizeof(keyIndex);
+        index++;
     }
     if (ctx->KeyIndex != 0 || ctx->PrivateKey != NULL) {
         (void)BSL_PARAM_InitValue(&sm2Params[index], CRYPT_PARAM_EC_PRVKEY, BSL_PARAM_TYPE_OCTETS, prvkey, sizeof(prvkey));

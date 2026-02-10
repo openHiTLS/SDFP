@@ -19,6 +19,9 @@ int32_t CRYPT_GetPkeyProcessParams_ex(BSL_Param *params, CRYPT_EAL_ProcessFuncCb
     if (*processCb == NULL) {
         return CRYPT_INVALID_ARG;
     }
+    if (args != NULL) {
+        *args = NULL;
+    }
     BSL_Param *argsParam = BSL_PARAM_FindParam(params, CRYPT_PARAM_PKEY_PROCESS_ARGS);
     if (argsParam != NULL) {
         GOTO_ERR_IF_EX(BSL_PARAM_GetPtrValue(argsParam, CRYPT_PARAM_PKEY_PROCESS_ARGS,

@@ -67,6 +67,9 @@ typedef struct {
 
     RSAPad pad;
     CRYPT_Data label; // Used for oaep padding
+
+    uint8_t *pass;       /* SDF key password, NULL means use DEFAULT_PASS */
+    uint32_t passLen;
 } CRYPT_RSA_Ctx;
 
 /**

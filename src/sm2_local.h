@@ -22,6 +22,9 @@ typedef struct {
 
     void *hDeviceHandle;
     void *hSessionHandle;
+
+    uint8_t *pass;       /* SDF key password, NULL means use DEFAULT_PASS */
+    uint32_t passLen;
 } CRYPT_SM2_Ctx;
 
 /**

@@ -14,7 +14,6 @@
 
 static void *CRYPT_RSA_NewCtxEx(CRYPT_EAL_ProvCtx *provCtx, int32_t algId)
 {
-    (void)provCtx;
     CRYPT_RSA_Ctx *ctx = NULL;
     void *hDeviceHandle = NULL;
     void *hSessionHandle = NULL;
@@ -44,6 +43,19 @@ static void *CRYPT_RSA_NewCtxEx(CRYPT_EAL_ProvCtx *provCtx, int32_t algId)
     }
     ctx->hSessionHandle = hSessionHandle;
     ctx->hDeviceHandle = hDeviceHandle;
+
+    /* Copy password from provider context if available */
+    if (provCtx != NULL && provCtx->pass != NULL && provCtx->passLen > 0) {
+        ctx->pass = BSL_SAL_Malloc(provCtx->passLen);
+        if (ctx->pass == NULL) {
+            SDF_CloseSession(hSessionHandle);
+            SDF_CloseDevice(hDeviceHandle);
+            BSL_SAL_Free(ctx);
+            return NULL;
+        }
+        memcpy(ctx->pass, provCtx->pass, provCtx->passLen);
+        ctx->passLen = provCtx->passLen;
+    }
 
     return ctx;
 }
@@ -518,6 +530,10 @@ static void CRYPT_RSA_FreeCtx(CRYPT_RSA_Ctx *ctx)
     BSL_SAL_Free(ctx->PublicKey);
     BSL_SAL_Free(ctx->e);
     BSL_SAL_Free(ctx->label.data);
+    if (ctx->pass != NULL) {
+        (void)memset(ctx->pass, 0, ctx->passLen);
+        BSL_SAL_Free(ctx->pass);
+    }
     SDF_CloseSession(ctx->hSessionHandle);
     SDF_CloseDevice(ctx->hDeviceHandle);
     BSL_SAL_Free(ctx);
@@ -574,6 +590,16 @@ static CRYPT_RSA_Ctx *CRYPT_RSA_DupCtx(CRYPT_RSA_Ctx *ctx)
     newCtx->bits = ctx->bits;
     newCtx->KeyIndex = ctx->KeyIndex;
     newCtx->pad = ctx->pad;
+
+    if (ctx->pass != NULL && ctx->passLen > 0) {
+        newCtx->pass = BSL_SAL_Malloc(ctx->passLen);
+        if (newCtx->pass == NULL) {
+            goto ERR;
+        }
+        memcpy(newCtx->pass, ctx->pass, ctx->passLen);
+        newCtx->passLen = ctx->passLen;
+    }
+
     return newCtx;
 
 ERR:
@@ -587,11 +613,8 @@ static int32_t CRYPT_RSA_Check(uint32_t checkType, const CRYPT_RSA_Ctx *pkey1, c
     (void)pkey2;
     switch (checkType) {
         case CRYPT_PKEY_CHECK_KEYPAIR:
-            // TODO
-            return CRYPT_SUCCESS;
         case CRYPT_PKEY_CHECK_PRVKEY:
-            // TODO
-            return CRYPT_SUCCESS;
+            return CRYPT_NOT_SUPPORT;
         default:
             return CRYPT_INVALID_ARG;
     }
@@ -1061,6 +1084,12 @@ static int32_t CRYPT_RSA_Ctrl(CRYPT_RSA_Ctx *ctx, int32_t opt, void *val, uint32
             return SetRsaPad(ctx, val, len);
         case CRYPT_CTRL_GET_SIGNLEN:
             return GetUintCtrl(ctx, val, len, (GetUintCallBack)CRYPT_RSA_GetSignLen_ex);
+        case CRYPT_PARAM_SDF_KEY_INDEX:
+            if (val == NULL || len != sizeof(uint32_t)) {
+                return CRYPT_INVALID_ARG;
+            }
+            ctx->KeyIndex = *(uint32_t *)val;
+            return CRYPT_SUCCESS;
         default:
             return RsaCommonCtrl(ctx, opt, val, len);
     }
@@ -1096,6 +1125,13 @@ static bool IsExistRsaParam(const BSL_Param *params)
 static int32_t CRYPT_RSA_Import(CRYPT_RSA_Ctx *ctx, const BSL_Param *params)
 {
     int32_t ret = CRYPT_SUCCESS;
+
+    /* Check for dedicated KeyIndex parameter first */
+    const BSL_Param *keyIdx = BSL_PARAM_FindConstParam(params, CRYPT_PARAM_SDF_KEY_INDEX);
+    if (keyIdx != NULL && keyIdx->value != NULL && keyIdx->valueLen == sizeof(uint32_t)) {
+        ctx->KeyIndex = *(const uint32_t *)keyIdx->value;
+    }
+
     if (IsExistPrvKeyParams(params)) {
         ret = CRYPT_RSA_SetPrvKeyEx(ctx, params);
         if (ret != CRYPT_SUCCESS) {
@@ -1191,9 +1227,10 @@ static int32_t CRYPT_RSA_Export(const CRYPT_RSA_Ctx *ctx, BSL_Param *params)
         return CRYPT_RSA_NO_KEY_INFO;
     }
     uint32_t bytes = BN_BITS_TO_BYTES(keyBits);
-    BSL_Param rsaParams[13] = {
+    uint32_t keyIndex = ctx->KeyIndex;
+    BSL_Param rsaParams[14] = {
         {CRYPT_PARAM_RSA_BITS, BSL_PARAM_TYPE_UINT32, &keyBits, sizeof(uint32_t), sizeof(uint32_t)},
-        {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, BSL_PARAM_END};
+        {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, BSL_PARAM_END};
     int32_t ret = CRYPT_GetPkeyProcessParams_ex(params, &processCb, &args);
     if (ret != CRYPT_SUCCESS) {
         return ret;
@@ -1201,6 +1238,12 @@ static int32_t CRYPT_RSA_Export(const CRYPT_RSA_Ctx *ctx, BSL_Param *params)
     uint8_t *buffer = BSL_SAL_Calloc(1, keyBits * 8);
     if (buffer == NULL) {
         return CRYPT_MEM_ALLOC_FAIL;
+    }
+    if (ctx->KeyIndex != 0) {
+        (void)BSL_PARAM_InitValue(&rsaParams[index], CRYPT_PARAM_SDF_KEY_INDEX,
+            BSL_PARAM_TYPE_UINT32, &keyIndex, sizeof(keyIndex));
+        rsaParams[index].useLen = sizeof(keyIndex);
+        index++;
     }
     if (ctx->PublicKey != NULL) {
         InitRsaPubKeyParams(rsaParams, &index, buffer, bytes);

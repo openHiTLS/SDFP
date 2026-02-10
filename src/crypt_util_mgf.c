@@ -39,7 +39,7 @@ int32_t CRYPT_Mgf1_ex(CRYPT_MD_AlgId id, const uint8_t *seed, const uint32_t see
     uint8_t *mask, uint32_t maskLen)
 {
     uint32_t hashLen = CRYPT_EAL_MdGetDigestSize(id);
-    if (hashLen > HASH_MAX_MDSIZE) {
+    if (hashLen == 0 || hashLen > HASH_MAX_MDSIZE) {
         return CRYPT_RSA_ERR_INPUT_VALUE;
     }
     uint8_t md[HASH_MAX_MDSIZE];

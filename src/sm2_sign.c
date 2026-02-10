@@ -87,7 +87,8 @@ static int32_t CRYPT_SM2_Sign(CRYPT_SM2_Ctx *ctx, int32_t algId, const uint8_t *
     // support key index and external key both
     if (ctx->KeyIndex != 0) {
         ret = SDF_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex,
-                (unsigned char *)DEFAULT_PASS, DEFAULT_PASS_LEN);
+                ctx->pass != NULL ? ctx->pass : (unsigned char *)DEFAULT_PASS,
+                ctx->pass != NULL ? ctx->passLen : DEFAULT_PASS_LEN);
         if (ret != SDR_OK) {
             LOG_ERROR("SDF_GetPrivateKeyAccessRight error, ret = %08x", ret);
             return CRYPT_SM2_INVALID_PRVKEY;
@@ -95,6 +96,7 @@ static int32_t CRYPT_SM2_Sign(CRYPT_SM2_Ctx *ctx, int32_t algId, const uint8_t *
         ret = SDF_InternalSign_ECC(ctx->hSessionHandle, ctx->KeyIndex, tbs, tbsLen, &pucSignature);
         if (ret != SDR_OK) {
             LOG_ERROR("SDF_InternalSign_ECC error, ret = %08x", ret);
+            (void)SDF_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
             return CRYPT_SM2_INVALID_PRVKEY;
         }
         ret = SDF_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
