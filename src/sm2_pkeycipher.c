@@ -152,20 +152,24 @@ static int32_t CRYPT_SM2_Decrypt(CRYPT_SM2_Ctx *ctx, const uint8_t *data, uint32
     // support key index and external key both
     if (ctx->KeyIndex != 0) {
         ret = SDF_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex,
-                (unsigned char *)DEFAULT_PASS, DEFAULT_PASS_LEN);
+                ctx->pass != NULL ? ctx->pass : (unsigned char *)DEFAULT_PASS,
+                ctx->pass != NULL ? ctx->passLen : DEFAULT_PASS_LEN);
         if (ret != SDR_OK) {
             LOG_ERROR("SDF_GetPrivateKeyAccessRight error, ret = %08x", ret);
+            BSL_SAL_Free(pucEncData);
             return CRYPT_SM2_INVALID_PRVKEY;
         }
         ret = SDF_InternalDecrypt_ECC(ctx->hSessionHandle, ctx->KeyIndex, pucEncData, out, outlen);
         if (ret != SDR_OK) {
             LOG_ERROR("SDF_InternalDecrypt_ECC error, ret = %08x", ret);
+            (void)SDF_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
             BSL_SAL_Free(pucEncData);
             return CRYPT_SM2_DECRYPT_FAIL;
         }
         ret = SDF_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
         if (ret != SDR_OK) {
             LOG_ERROR("SDF_ReleasePrivateKeyAccessRight error, ret = %08x", ret);
+            BSL_SAL_Free(pucEncData);
             return CRYPT_SM2_INVALID_PRVKEY;
         }
     } else {
