@@ -36,24 +36,20 @@ endif()
 set(PROVIDER_SRC_DIR ${CMAKE_SOURCE_DIR}/src)
 set(PROVIDER_DEMO_DIR ${CMAKE_SOURCE_DIR}/demo)
 
-find_library(HITLS_BSL_LIB hitls_bsl
+find_library(HITLS_BSL_LIB libhitls_bsl.a
     PATHS ${HITLS_LIB_DIR}
     REQUIRED
 )
 
-find_library(HITLS_CRYPTO_LIB hitls_crypto
+find_library(HITLS_CRYPTO_LIB libhitls_crypto.a
     PATHS ${HITLS_LIB_DIR}
     REQUIRED
 )
 
-find_library(SDF_LIB ${SDF_NAME}
-    PATHS ${SDF_LIB_DIR}
-    REQUIRED
-)
 
 add_library(${PROJECT_NAME} SHARED
     ${PROVIDER_SRC_DIR}/provider.c
-    ${PROVIDER_SRC_DIR}/log.c
+    ${PROVIDER_SRC_DIR}/sdf_dl.c
     ${PROVIDER_SRC_DIR}/bsl_asn1.c
     ${PROVIDER_SRC_DIR}/crypt_encode.c
     ${PROVIDER_SRC_DIR}/crypt_util_pkey.c
@@ -77,7 +73,12 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE
     ${HITLS_BSL_LIB}
     ${HITLS_CRYPTO_LIB}
-    ${SDF_LIB}
+    dl
+)
+
+# Only export CRYPT_EAL_ProviderInit, hide all other symbols
+target_link_options(${PROJECT_NAME} PRIVATE
+    -Wl,--version-script=${CMAKE_SOURCE_DIR}/src/version.lds
 )
 
 if(BUILD_DEMOS)

@@ -9,6 +9,8 @@
 
 #include "provider.h"
 #include "providerimpl.h"
+#include "sdf_dl.h"
+#include "bsl_err.h"
 
 const CRYPT_EAL_AlgInfo g_EalKeyMgmt[] = {
     {CRYPT_PKEY_SM2, g_EalKeyMgmtSm2, CRYPT_EAL_ATTR},
@@ -63,6 +65,12 @@ static void CRYPT_EAL_ProvFree(void *provCtx)
         return;
     }
     CRYPT_EAL_ProvCtx *ctx = (CRYPT_EAL_ProvCtx *)provCtx;
+    if (ctx->hDeviceHandle != NULL) {
+        SDF_DL_CloseDevice(ctx->hDeviceHandle);
+        ctx->hDeviceHandle = NULL;
+    }
+    SDF_DL_Unload();
+    BSL_SAL_FREE(ctx->sdfLibPath);
     if (ctx->pass != NULL) {
         (void)memset(ctx->pass, 0, ctx->passLen);
         BSL_SAL_Free(ctx->pass);
@@ -102,19 +110,60 @@ int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
     if (ret != CRYPT_SUCCESS) {
         return ret;
     }
+
+    /* Parse SDF library path from provider params and load via dlopen */
+    char *sdfLibPath = NULL;
+    if (param != NULL) {
+        BSL_Param *libPathParam = BSL_PARAM_FindParam(param, CRYPT_CTRL_LIB_PATH);
+        if (libPathParam != NULL && libPathParam->value != NULL && libPathParam->valueLen > 0) {
+            sdfLibPath = BSL_SAL_Malloc(libPathParam->valueLen + 1);
+            if (sdfLibPath == NULL) {
+                return BSL_MALLOC_FAIL;
+            }
+            memcpy(sdfLibPath, libPathParam->value, libPathParam->valueLen);
+            sdfLibPath[libPathParam->valueLen] = '\0';
+        }
+    }
+    if (sdfLibPath == NULL) {
+        BSL_ERR_PUSH_ERROR(ret);
+        return CRYPT_INVALID_ARG;
+    }
+    ret = SDF_DL_Load(sdfLibPath);
+    if (ret != 0) {
+        BSL_ERR_PUSH_ERROR(ret);
+        BSL_SAL_Free(sdfLibPath);
+        return CRYPT_PROVIDER_NOT_SUPPORT;
+    }
+
     CRYPT_EAL_ProvCtx *temp = BSL_SAL_Calloc(1u, sizeof(CRYPT_EAL_ProvCtx));
     if (temp == NULL) {
+        SDF_DL_Unload();
+        BSL_SAL_Free(sdfLibPath);
         return BSL_MALLOC_FAIL;
     }
     temp->libCtx = libCtx;
+    temp->sdfLibPath = sdfLibPath;
+
+    /* Open SDF device once at provider load */
+    ret = SDF_DL_OpenDevice(&temp->hDeviceHandle);
+    if (ret != SDR_OK) {
+        BSL_ERR_PUSH_ERROR(ret);
+        BSL_SAL_Free(temp->sdfLibPath);
+        BSL_SAL_Free(temp);
+        SDF_DL_Unload();
+        return CRYPT_PROVIDER_NOT_SUPPORT;
+    }
 
     /* Parse optional SDF key password from provider params */
     if (param != NULL) {
-        BSL_Param *passParam = BSL_PARAM_FindParam(param, CRYPT_PARAM_SDF_PASS);
+        BSL_Param *passParam = BSL_PARAM_FindParam(param, CRYPT_CTRL_PASS);
         if (passParam != NULL && passParam->value != NULL && passParam->valueLen > 0) {
             temp->pass = BSL_SAL_Malloc(passParam->valueLen);
             if (temp->pass == NULL) {
+                SDF_DL_CloseDevice(temp->hDeviceHandle);
+                BSL_SAL_Free(temp->sdfLibPath);
                 BSL_SAL_Free(temp);
+                SDF_DL_Unload();
                 return BSL_MALLOC_FAIL;
             }
             memcpy(temp->pass, passParam->value, passParam->valueLen);

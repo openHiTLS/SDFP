@@ -8,7 +8,7 @@
 #include "bsl_bytes.h"
 #include "crypt_utils.h"
 #include "rsa_local.h"
-#include "log.h"
+#include "bsl_err.h"
 
 static void MaskDB(uint8_t *maskedDB, uint32_t len, const uint8_t *salt, uint32_t saltLen, uint32_t msBit)
 {
@@ -55,7 +55,7 @@ static int32_t PssEncodeLengthCheck(uint32_t modBits, uint32_t hLen,
     return CRYPT_SUCCESS;
 }
 
-static int32_t GenPssSalt(CRYPT_RSA_Ctx *ctx, CRYPT_Data *salt, CRYPT_MD_AlgId mdId, int32_t saltLen, uint32_t padBuffLen)
+static int32_t GenPssSalt(SDFP_RSA_Ctx *ctx, CRYPT_Data *salt, CRYPT_MD_AlgId mdId, int32_t saltLen, uint32_t padBuffLen)
 {
     uint32_t hashLen = CRYPT_EAL_MdGetDigestSize(mdId);
     if (saltLen == CRYPT_RSA_SALTLEN_TYPE_HASHLEN) { // saltLen is -1
@@ -72,16 +72,16 @@ static int32_t GenPssSalt(CRYPT_RSA_Ctx *ctx, CRYPT_Data *salt, CRYPT_MD_AlgId m
         return CRYPT_MEM_ALLOC_FAIL;
     }
     // Obtain the salt through the public random number.
-    int32_t ret = SDF_GenerateRandom(ctx->hSessionHandle, salt->len, salt->data);
+    int32_t ret = SDF_DL_GenerateRandom(ctx->hSessionHandle, salt->len, salt->data);
     if (ret != SDR_OK) {
-        LOG_ERROR("SDF_GenerateRandom error, ret = %08x", ret);
+        BSL_ERR_PUSH_ERROR(ret);
         BSL_SAL_FREE(salt->data);
         ret = CRYPT_EAL_ERR_RAND_NO_WORKING;
     }
     return ret;
 }
 
-int32_t CRYPT_RSA_SetPss_ex(CRYPT_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
+int32_t CRYPT_RSA_SetPss_ex(SDFP_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
     uint32_t saltLen, const uint8_t *data, uint32_t dataLen, uint8_t *pad, uint32_t padLen)
 {
     int32_t ret;
@@ -216,7 +216,7 @@ static int32_t VerifyH(CRYPT_MD_AlgId mdId, const CRYPT_Data *mHash, const CRYPT
 
 // Reverse verification process of EMSA-PSS Encoding Operation:
 // MGF(H,maskedDBLen) ^ MaskedDB => DB' (PS||0x01||salt'),  H' = Hash(padding1 || mHash || salt') == H ?
-int32_t CRYPT_RSA_VerifyPss_ex(CRYPT_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
+int32_t CRYPT_RSA_VerifyPss_ex(SDFP_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
     uint32_t saltLen, const uint8_t *data, uint32_t dataLen, const uint8_t *pad, uint32_t padLen)
 {
     if (ctx == NULL || mdId == 0 || mgfId == 0 || pad == NULL || data == NULL) {
@@ -485,7 +485,7 @@ EXIT:
     return ret;
 }
 
-int32_t CRYPT_RSA_SetPkcs1Oaep_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen, uint8_t *pad, uint32_t padLen)
+int32_t CRYPT_RSA_SetPkcs1Oaep_ex(SDFP_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen, uint8_t *pad, uint32_t padLen)
 {
     int32_t ret;
     CRYPT_MD_AlgId mdId = ctx->pad.para.oaep.mdId;
@@ -508,9 +508,9 @@ int32_t CRYPT_RSA_SetPkcs1Oaep_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint32_
     *pad = 0x00;
     uint8_t *seed = pad + 1;
     // Generate a random octet string seed of length hLen<rfc8017>
-    ret = SDF_GenerateRandom(ctx->hSessionHandle, hashLen, seed);
+    ret = SDF_DL_GenerateRandom(ctx->hSessionHandle, hashLen, seed);
     if (ret != SDR_OK) {
-        LOG_ERROR("SDF_GenerateRandom error, ret = %08x", ret);
+        BSL_ERR_PUSH_ERROR(ret);
         return CRYPT_EAL_ERR_RAND_NO_WORKING;
     }
     uint8_t *db = seed + hashLen;
@@ -670,7 +670,7 @@ ERR:
 }
 
 // Pad output format: EM = 00 || 02 || PS || 00 || M; where M indicates message.
-int32_t CRYPT_RSA_SetPkcsV15Type2_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen,
+int32_t CRYPT_RSA_SetPkcsV15Type2_ex(SDFP_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen,
     uint8_t *out, uint32_t outLen)
 {
     // If mLen > k - 11, output "message too long" and stop.<rfc8017>
@@ -691,9 +691,9 @@ int32_t CRYPT_RSA_SetPkcsV15Type2_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint
     memcpy(msg, in, inLen);
 
     // cal ps
-    ret = SDF_GenerateRandom(ctx->hSessionHandle, psLen, ps);
+    ret = SDF_DL_GenerateRandom(ctx->hSessionHandle, psLen, ps);
     if (ret != SDR_OK) {
-        LOG_ERROR("SDF_GenerateRandom error, ret = %08x", ret);
+        BSL_ERR_PUSH_ERROR(ret);
         return CRYPT_EAL_ERR_RAND_NO_WORKING;
     }
     ps[psLen] = 0;
@@ -703,9 +703,9 @@ int32_t CRYPT_RSA_SetPkcsV15Type2_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint
         }
         do {
             // no zero
-            ret = SDF_GenerateRandom(ctx->hSessionHandle, 1, ps + i);
+            ret = SDF_DL_GenerateRandom(ctx->hSessionHandle, 1, ps + i);
             if (ret != SDR_OK) {
-                LOG_ERROR("SDF_GenerateRandom error, ret = %08x", ret);
+                BSL_ERR_PUSH_ERROR(ret);
                 return CRYPT_EAL_ERR_RAND_NO_WORKING;
             }
         } while (*(ps + i) == 0);

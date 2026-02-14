@@ -1,7 +1,7 @@
 #ifndef RSA_LOCAL_H
 #define RSA_LOCAL_H
 
-#include "SDF.h"
+#include "sdf_dl.h"
 #include "crypt_local_types.h"
 
 #ifdef __cplusplus
@@ -53,14 +53,35 @@ typedef struct {
     CRYPT_Data salt; // Used for the KAT test.
 } RSAPad;
 
+/* Custom RSA key structs (layout-compatible with SDF RSArefPublicKey/RSArefPrivateKey) */
+#define SDF_RSA_MAX_KEY_LEN   256  /* RSAref_MAX_LEN */
+#define SDF_RSA_MAX_PKEY_LEN  128  /* RSAref_MAX_PLEN */
+
+typedef struct {
+    unsigned int bits;
+    unsigned char m[SDF_RSA_MAX_KEY_LEN];
+    unsigned char e[SDF_RSA_MAX_KEY_LEN];
+} RsaPubKey;
+
+typedef struct {
+    unsigned int bits;
+    unsigned char m[SDF_RSA_MAX_KEY_LEN];
+    unsigned char e[SDF_RSA_MAX_KEY_LEN];
+    unsigned char d[SDF_RSA_MAX_KEY_LEN];
+    unsigned char prime[2][SDF_RSA_MAX_PKEY_LEN];
+    unsigned char pexp[2][SDF_RSA_MAX_PKEY_LEN];
+    unsigned char coef[SDF_RSA_MAX_PKEY_LEN];
+} RsaPrvKey;
+
 typedef struct {
     uint32_t bits;   // length in bits of modulus
     uint8_t *e;
     uint32_t eLen;
 
     uint32_t KeyIndex;
-    RSArefPublicKey *PublicKey;
-    RSArefPrivateKey *PrivateKey;
+    uint32_t keyUsage;     /* KEY_USAGE_SIGN (default) or KEY_USAGE_ENC */
+    RsaPubKey *PublicKey;
+    RsaPrvKey *PrivateKey;
 
     void *hDeviceHandle;
     void *hSessionHandle;
@@ -70,7 +91,7 @@ typedef struct {
 
     uint8_t *pass;       /* SDF key password, NULL means use DEFAULT_PASS */
     uint32_t passLen;
-} CRYPT_RSA_Ctx;
+} SDFP_RSA_Ctx;
 
 /**
  * @ingroup rsa
@@ -81,13 +102,13 @@ typedef struct {
  * @retval 0: The input is incorrect or the corresponding key structure does not have a valid key length.
  * @retval uint32_t: Valid key length
  */
-uint32_t CRYPT_RSA_GetBits_ex(const CRYPT_RSA_Ctx *ctx);
+uint32_t CRYPT_RSA_GetBits_ex(const SDFP_RSA_Ctx *ctx);
 
 /**
  * @ingroup rsa
  * @brief Set the PSS for the original data.
  *
- * @param ctx [IN] CRYPT_RSA_Ctx
+ * @param ctx [IN] SDFP_RSA_Ctx
  * @param mdId [IN] pss Required Hash Alg Id
  * @param mgfId [IN] pss Internal hash Alg Id required by the mgf.
  * @param saltLen [IN] Length of the input salt.
@@ -104,14 +125,14 @@ uint32_t CRYPT_RSA_GetBits_ex(const CRYPT_RSA_Ctx *ctx);
  * @retval CRYPT_MEM_ALLOC_FAIL             Memory allocation failure
  * @retval CRYPT_SUCCESS                    Succeeded in setting the PSS.
  */
-int32_t CRYPT_RSA_SetPss_ex(CRYPT_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
+int32_t CRYPT_RSA_SetPss_ex(SDFP_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
     uint32_t saltLen, const uint8_t *data, uint32_t dataLen, uint8_t *pad, uint32_t padLen);
 
 /**
  * @ingroup rsa
  * @brief Compare the original data from the PSS.
  *
- * @param ctx [IN] CRYPT_RSA_Ctx
+ * @param ctx [IN] SDFP_RSA_Ctx
  * @param mdId [IN] pss Required the hash Alg Id
  * @param mgfId [IN] pss Internal hash Alg Id required by the mgf.
  * @param saltLen [IN] Salt value length
@@ -127,7 +148,7 @@ int32_t CRYPT_RSA_SetPss_ex(CRYPT_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_Al
  * @retval CRYPT_MEM_ALLOC_FAIL             Memory allocation failure
  * @retval CRYPT_SUCCESS                    pss comparison succeeded.
  */
-int32_t CRYPT_RSA_VerifyPss_ex(CRYPT_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
+int32_t CRYPT_RSA_VerifyPss_ex(SDFP_RSA_Ctx *ctx, CRYPT_MD_AlgId mdId, CRYPT_MD_AlgId mgfId,
     uint32_t saltLen, const uint8_t *data, uint32_t dataLen, const uint8_t *pad, uint32_t padLen);
 
 /**
@@ -179,7 +200,7 @@ int32_t CRYPT_RSA_VerifyPkcsV15Type1_ex(CRYPT_MD_AlgId hashId, const uint8_t *pa
  * @retval 0        The input is incorrect or the corresponding key structure does not contain valid key information.
  * @retval uint32_t Maximum length of the signature data
  */
-uint32_t CRYPT_RSA_GetSignLen_ex(const CRYPT_RSA_Ctx *ctx);
+uint32_t CRYPT_RSA_GetSignLen_ex(const SDFP_RSA_Ctx *ctx);
 
 /**
  * @ingroup rsa
@@ -200,7 +221,7 @@ uint32_t CRYPT_RSA_GetSignLen_ex(const CRYPT_RSA_Ctx *ctx);
  * @retval CRYPT_MEM_ALLOC_FAIL             Memory allocation failure
  * @retval CRYPT_RSA_BUFF_LEN_NOT_ENOUGH    Outbuf Insufficient
  * */
-int32_t CRYPT_RSA_SetPkcs1Oaep_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen, uint8_t *pad, uint32_t padLen);
+int32_t CRYPT_RSA_SetPkcs1Oaep_ex(SDFP_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen, uint8_t *pad, uint32_t padLen);
 
 /** 
  * @ingroup rsa
@@ -223,7 +244,7 @@ int32_t CRYPT_RSA_SetPkcs1Oaep_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint32_
 int32_t CRYPT_RSA_VerifyPkcs1Oaep_ex(RSA_PadingPara *pad, const uint8_t *in, uint32_t inLen, const uint8_t *param,
     uint32_t paramLen, uint8_t *msg, uint32_t *msgLen);
 
-int32_t CRYPT_RSA_SetPkcsV15Type2_ex(CRYPT_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen,
+int32_t CRYPT_RSA_SetPkcsV15Type2_ex(SDFP_RSA_Ctx *ctx, const uint8_t *in, uint32_t inLen,
         uint8_t *out, uint32_t outLen);
 
 int32_t CRYPT_RSA_VerifyPkcsV15Type2_ex(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t *outLen);
