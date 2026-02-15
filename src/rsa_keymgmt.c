@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdint.h>
 
 #include "bsl_list.h"
 #include "crypt_errno.h"
@@ -10,46 +11,39 @@
 #include "rsa_local.h"
 #include "crypt_utils.h"
 #include "crypt_encode_internal.h"
-#include "log.h"
+#include "bsl_err.h"
+#include "sdfp_errno.h"
 
 static void *CRYPT_RSA_NewCtxEx(CRYPT_EAL_ProvCtx *provCtx, int32_t algId)
 {
-    CRYPT_RSA_Ctx *ctx = NULL;
-    void *hDeviceHandle = NULL;
+    SDFP_RSA_Ctx *ctx = NULL;
     void *hSessionHandle = NULL;
     int32_t ret;
 
-    if (algId != CRYPT_PKEY_RSA)
+    if (algId != CRYPT_PKEY_RSA || provCtx == NULL) {
         return NULL;
+    }
 
-    ctx = BSL_SAL_Calloc(1u, sizeof(CRYPT_RSA_Ctx));
+    ctx = BSL_SAL_Calloc(1u, sizeof(SDFP_RSA_Ctx));
     if (ctx == NULL) {
         return NULL;
     }
 
-    ret = SDF_OpenDevice(&hDeviceHandle);
-    if (ret != SDR_OK) {
-        LOG_ERROR("SDF_OpenDevice error, ret = %08x", ret);
-        BSL_SAL_Free(ctx);
-        return NULL;
-    }
+    ctx->hDeviceHandle = provCtx->hDeviceHandle;
 
-    ret = SDF_OpenSession(hDeviceHandle, &hSessionHandle);
+    ret = SDF_DL_OpenSession(ctx->hDeviceHandle, &hSessionHandle);
     if (ret != SDR_OK) {
-        LOG_ERROR("SDF_OpenSession error, ret = %08x", ret);
-        SDF_CloseDevice(hDeviceHandle);
+        BSL_ERR_PUSH_ERROR(ret);
         BSL_SAL_Free(ctx);
         return NULL;
     }
     ctx->hSessionHandle = hSessionHandle;
-    ctx->hDeviceHandle = hDeviceHandle;
 
     /* Copy password from provider context if available */
-    if (provCtx != NULL && provCtx->pass != NULL && provCtx->passLen > 0) {
+    if (provCtx->pass != NULL && provCtx->passLen > 0) {
         ctx->pass = BSL_SAL_Malloc(provCtx->passLen);
         if (ctx->pass == NULL) {
-            SDF_CloseSession(hSessionHandle);
-            SDF_CloseDevice(hDeviceHandle);
+            SDF_DL_CloseSession(hSessionHandle);
             BSL_SAL_Free(ctx);
             return NULL;
         }
@@ -97,7 +91,7 @@ static int32_t ValidateRsaParams(uint32_t eLen, uint32_t bits)
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_NewParaEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
+static int32_t CRYPT_RSA_NewParaEx(SDFP_RSA_Ctx *ctx, const BSL_Param *para)
 {
     const uint8_t *e = NULL;
     uint32_t eLen = 0;
@@ -127,7 +121,7 @@ static int32_t CRYPT_RSA_NewParaEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_SetParaEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
+static int32_t CRYPT_RSA_SetParaEx(SDFP_RSA_Ctx *ctx, const BSL_Param *para)
 {
     if (ctx == NULL || para == NULL) {
         return CRYPT_NULL_INPUT;
@@ -145,39 +139,72 @@ static int32_t CRYPT_RSA_SetParaEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_Gen(CRYPT_RSA_Ctx *ctx)
+/* Field-by-field SDF → custom key conversion */
+static void ToPubKey(const RSArefPublicKey *src, RsaPubKey *dst)
 {
-    RSArefPublicKey *PublicKey = NULL;
-    RSArefPrivateKey *PrivateKey = NULL;
+    dst->bits = src->bits;
+    memcpy(dst->m, src->m, sizeof(dst->m));
+    memcpy(dst->e, src->e, sizeof(dst->e));
+}
+
+static void ToPrvKey(const RSArefPrivateKey *src, RsaPrvKey *dst)
+{
+    dst->bits = src->bits;
+    memcpy(dst->m, src->m, sizeof(dst->m));
+    memcpy(dst->e, src->e, sizeof(dst->e));
+    memcpy(dst->d, src->d, sizeof(dst->d));
+    memcpy(dst->prime[0], src->prime[0], sizeof(dst->prime[0]));
+    memcpy(dst->prime[1], src->prime[1], sizeof(dst->prime[1]));
+    memcpy(dst->pexp[0], src->pexp[0], sizeof(dst->pexp[0]));
+    memcpy(dst->pexp[1], src->pexp[1], sizeof(dst->pexp[1]));
+    memcpy(dst->coef, src->coef, sizeof(dst->coef));
+}
+
+static int32_t CRYPT_RSA_Gen(SDFP_RSA_Ctx *ctx)
+{
     int32_t ret;
 
     if (ctx == NULL) {
         return CRYPT_NULL_INPUT;
     }
 
-    PrivateKey = BSL_SAL_Calloc(1u, sizeof(RSArefPrivateKey));
-    PublicKey = BSL_SAL_Calloc(1u, sizeof(RSArefPublicKey));
-    if (PrivateKey == NULL || PublicKey == NULL) {
-        return CRYPT_MEM_ALLOC_FAIL;
+    /* Use SDF types for the API call */
+    RSArefPublicKey sdfPub = {0};
+    RSArefPrivateKey sdfPrv = {0};
+
+    ret = SDF_DL_GenerateKeyPair_RSA(ctx->hSessionHandle, ctx->bits, &sdfPub, &sdfPrv);
+    if (ret != SDR_OK) {
+        BSL_ERR_PUSH_ERROR(ret);
+        (void)memset(&sdfPrv, 0, sizeof(sdfPrv));
+        return SDFP_ERR_GEN_KEYPAIR;
     }
 
-    ret = SDF_GenerateKeyPair_RSA(ctx->hSessionHandle, ctx->bits, PublicKey, PrivateKey);
-    if (ret != SDR_OK) {
-        LOG_ERROR("SDF_GenerateKeyPair_RSA error, ret = %08x", ret);
-        BSL_SAL_Free(PublicKey);
-        BSL_SAL_Free(PrivateKey);
-        return CRYPT_RSA_NOR_KEYGEN_FAIL;
+    /* Convert SDF types to custom types */
+    RsaPubKey *publicKey = BSL_SAL_Calloc(1u, sizeof(RsaPubKey));
+    RsaPrvKey *privateKey = BSL_SAL_Calloc(1u, sizeof(RsaPrvKey));
+    if (publicKey == NULL || privateKey == NULL) {
+        BSL_SAL_Free(publicKey);
+        BSL_SAL_Free(privateKey);
+        (void)memset(&sdfPrv, 0, sizeof(sdfPrv));
+        return CRYPT_MEM_ALLOC_FAIL;
     }
-    BSL_SAL_Free(ctx->PublicKey);
-    BSL_SAL_Free(ctx->PrivateKey);
-    ctx->PublicKey = PublicKey;
-    ctx->PrivateKey = PrivateKey;
+    ToPubKey(&sdfPub, publicKey);
+    ToPrvKey(&sdfPrv, privateKey);
+    (void)memset(&sdfPrv, 0, sizeof(sdfPrv));
+
+    BSL_SAL_Free(ctx->publicKey);
+    if (ctx->privateKey != NULL) {
+        (void)memset(ctx->privateKey, 0, sizeof(RsaPrvKey));
+        BSL_SAL_Free(ctx->privateKey);
+    }
+    ctx->publicKey = publicKey;
+    ctx->privateKey = privateKey;
 
     return CRYPT_SUCCESS;
 }
 
 // If n and d are not NULL, p and q are optional. If p and q exist, qInv, dP, and dQ need to be calculated.
-static int32_t SetPrvBasicCheck(const CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPrv *prv)
+static int32_t SetPrvBasicCheck(const SDFP_RSA_Ctx *ctx, const CRYPT_RsaPrv *prv)
 {
     if (ctx == NULL || prv == NULL || prv->n == NULL || prv->d == NULL || prv->nLen == 0) {
         return CRYPT_NULL_INPUT;
@@ -204,10 +231,9 @@ static int32_t SetPrvBnLenCheck(const CRYPT_RsaPrv *prv)
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_SetPrvKey(CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPrv *prv)
+static int32_t CRYPT_RSA_SetPrvKey(SDFP_RSA_Ctx *ctx, const CRYPT_RsaPrv *prv)
 {
-    RSArefPrivateKey *PrivateKey = NULL;
-    uint8_t zero[RSA_MAX_MODULUS_LEN] = {0};
+    RsaPrvKey *privateKey = NULL;
 
     int32_t ret = SetPrvBasicCheck(ctx, prv);
     if (ret != CRYPT_SUCCESS) {
@@ -218,43 +244,41 @@ static int32_t CRYPT_RSA_SetPrvKey(CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPrv *prv)
         return ret;
     }
 
-    if (memcmp(prv->n, zero, prv->nLen - 1) == 0) {
-        // data with leading 0x00, use it as KeyIndex
-        ctx->KeyIndex = prv->n[prv->nLen - 1];
-    } else {
-        PrivateKey = BSL_SAL_Calloc(1u, sizeof(RSArefPrivateKey));
-        if (PrivateKey == NULL) {
-            return CRYPT_MEM_ALLOC_FAIL;
-        }
-
-        PrivateKey->bits = prv->nLen * 8;
-        memcpy(PrivateKey->m + sizeof(PrivateKey->m) - prv->nLen, prv->n, prv->nLen);
-        memcpy(PrivateKey->d + sizeof(PrivateKey->d) - prv->dLen, prv->d, prv->dLen);
-        if (prv->e != NULL) {
-            memcpy(PrivateKey->e + sizeof(PrivateKey->e) - prv->eLen, prv->e, prv->eLen);
-        }
-        if (prv->p != NULL) {
-            memcpy(PrivateKey->prime[0] + sizeof(PrivateKey->prime[0]) - prv->pLen, prv->p, prv->pLen);
-        }
-        if (prv->q != NULL) {
-            memcpy(PrivateKey->prime[1] + sizeof(PrivateKey->prime[1]) - prv->qLen, prv->q, prv->qLen);
-        }
-        if (prv->dP != NULL) {
-            memcpy(PrivateKey->pexp[0] + sizeof(PrivateKey->pexp[0]) - prv->dPLen, prv->dP, prv->dPLen);
-        }
-        if (prv->dQ != NULL) {
-            memcpy(PrivateKey->pexp[1] + sizeof(PrivateKey->pexp[1]) - prv->dQLen, prv->dQ, prv->dQLen);
-        }
-        if (prv->qInv != NULL) {
-            memcpy(PrivateKey->coef + sizeof(PrivateKey->coef) - prv->qInvLen, prv->qInv, prv->qInvLen);
-        }
-        BSL_SAL_Free(ctx->PrivateKey);
-        ctx->PrivateKey = PrivateKey;
+    privateKey = BSL_SAL_Calloc(1u, sizeof(RsaPrvKey));
+    if (privateKey == NULL) {
+        return CRYPT_MEM_ALLOC_FAIL;
     }
+
+    privateKey->bits = prv->nLen * 8;
+    memcpy(privateKey->m + sizeof(privateKey->m) - prv->nLen, prv->n, prv->nLen);
+    memcpy(privateKey->d + sizeof(privateKey->d) - prv->dLen, prv->d, prv->dLen);
+    if (prv->e != NULL) {
+        memcpy(privateKey->e + sizeof(privateKey->e) - prv->eLen, prv->e, prv->eLen);
+    }
+    if (prv->p != NULL) {
+        memcpy(privateKey->prime[0] + sizeof(privateKey->prime[0]) - prv->pLen, prv->p, prv->pLen);
+    }
+    if (prv->q != NULL) {
+        memcpy(privateKey->prime[1] + sizeof(privateKey->prime[1]) - prv->qLen, prv->q, prv->qLen);
+    }
+    if (prv->dP != NULL) {
+        memcpy(privateKey->pexp[0] + sizeof(privateKey->pexp[0]) - prv->dPLen, prv->dP, prv->dPLen);
+    }
+    if (prv->dQ != NULL) {
+        memcpy(privateKey->pexp[1] + sizeof(privateKey->pexp[1]) - prv->dQLen, prv->dQ, prv->dQLen);
+    }
+    if (prv->qInv != NULL) {
+        memcpy(privateKey->coef + sizeof(privateKey->coef) - prv->qInvLen, prv->qInv, prv->qInvLen);
+    }
+    if (ctx->privateKey != NULL) {
+        (void)memset(ctx->privateKey, 0, sizeof(RsaPrvKey));
+        BSL_SAL_Free(ctx->privateKey);
+    }
+    ctx->privateKey = privateKey;
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_SetPrvKeyEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
+static int32_t CRYPT_RSA_SetPrvKeyEx(SDFP_RSA_Ctx *ctx, const BSL_Param *para)
 {
     if (para == NULL) {
         return CRYPT_NULL_INPUT;
@@ -271,7 +295,7 @@ static int32_t CRYPT_RSA_SetPrvKeyEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
     return CRYPT_RSA_SetPrvKey(ctx, &prv);
 }
 
-static int32_t SetPubBasicCheck(const CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPub *pub)
+static int32_t SetPubBasicCheck(const SDFP_RSA_Ctx *ctx, const CRYPT_RsaPub *pub)
 {
     if (ctx == NULL || pub == NULL || pub->n == NULL || pub->e == NULL) {
         return CRYPT_NULL_INPUT;
@@ -286,9 +310,9 @@ static int32_t SetPubBasicCheck(const CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPub *pu
     return CRYPT_SUCCESS;
 }   
 
-static int32_t CRYPT_RSA_SetPubKey(CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPub *pub)
+static int32_t CRYPT_RSA_SetPubKey(SDFP_RSA_Ctx *ctx, const CRYPT_RsaPub *pub)
 {
-    RSArefPublicKey *PublicKey = NULL;
+    RsaPubKey *publicKey = NULL;
 
     int32_t ret = SetPubBasicCheck(ctx, pub);
     if (ret != CRYPT_SUCCESS) {
@@ -296,21 +320,21 @@ static int32_t CRYPT_RSA_SetPubKey(CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPub *pub)
     }
     (void)memset(&(ctx->pad), 0, sizeof(RSAPad));
 
-    PublicKey = BSL_SAL_Calloc(1u, sizeof(RSArefPublicKey));
-    if (PublicKey == NULL) {
+    publicKey = BSL_SAL_Calloc(1u, sizeof(RsaPubKey));
+    if (publicKey == NULL) {
         return CRYPT_MEM_ALLOC_FAIL;
     }
 
-    PublicKey->bits = pub->nLen * 8;
-    memcpy(PublicKey->m + sizeof(PublicKey->m) - pub->nLen, pub->n, pub->nLen);
-    memcpy(PublicKey->e + sizeof(PublicKey->e) - pub->eLen, pub->e, pub->eLen);
+    publicKey->bits = pub->nLen * 8;
+    memcpy(publicKey->m + sizeof(publicKey->m) - pub->nLen, pub->n, pub->nLen);
+    memcpy(publicKey->e + sizeof(publicKey->e) - pub->eLen, pub->e, pub->eLen);
 
-    BSL_SAL_Free(ctx->PublicKey);
-    ctx->PublicKey = PublicKey;
+    BSL_SAL_Free(ctx->publicKey);
+    ctx->publicKey = publicKey;
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_SetPubKeyEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
+static int32_t CRYPT_RSA_SetPubKeyEx(SDFP_RSA_Ctx *ctx, const BSL_Param *para)
 {
     if (para == NULL) {
         return CRYPT_NULL_INPUT;
@@ -321,40 +345,30 @@ static int32_t CRYPT_RSA_SetPubKeyEx(CRYPT_RSA_Ctx *ctx, const BSL_Param *para)
     return CRYPT_RSA_SetPubKey(ctx, &pub);
 }
 
-static int32_t GetPrvBasicCheck(const CRYPT_RSA_Ctx *ctx, const CRYPT_RsaPrv *prv)
+static int32_t GetPrvBasicCheck(const SDFP_RSA_Ctx *ctx, const CRYPT_RsaPrv *prv)
 {
     // ctx\ctx->prvKey\prv is not empty.
     if (ctx == NULL || prv == NULL) {
         return CRYPT_NULL_INPUT;
     }
-    if (ctx->PrivateKey == NULL && ctx->KeyIndex == 0) {
+    if (ctx->privateKey == NULL && ctx->keyIndex == SDFP_INVALID_KEY_INDEX) {
         return CRYPT_RSA_ERR_NO_PRVKEY_INFO;
     }
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_GetPrvKey(const CRYPT_RSA_Ctx *ctx, CRYPT_RsaPrv *prv)
+static int32_t CRYPT_RSA_GetPrvKey(const SDFP_RSA_Ctx *ctx, CRYPT_RsaPrv *prv)
 {
     int32_t ret = GetPrvBasicCheck(ctx, prv);
     if (ret != CRYPT_SUCCESS) {
         return ret;
     }
 
-    if (ctx->KeyIndex != 0) {
-        uint32_t bytes = BN_BITS_TO_BYTES(CRYPT_RSA_GetBits_ex(ctx));
-        if (prv->n == NULL) {
-            return CRYPT_NULL_INPUT;
-        }
-        if (prv->nLen < bytes) {
-            return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
-        }
-
-        // data with leading 0x00, use it as KeyIndex
-        memset(prv->n, 0x00, bytes - 1);
-        prv->n[bytes - 1] = ctx->KeyIndex;
-        prv->nLen = bytes;
+    if (ctx->keyIndex >= 0) {
+        // Internal key: no exportable private key data
+        return CRYPT_RSA_ERR_NO_PRVKEY_INFO;
     } else {
-        uint32_t bytes = BN_BITS_TO_BYTES(ctx->PrivateKey->bits);
+        uint32_t bytes = BN_BITS_TO_BYTES(ctx->privateKey->bits);
         uint32_t hbytes = (bytes + 1) / 2;
         if (prv->n == NULL || prv->d == NULL) {
             return CRYPT_NULL_INPUT;
@@ -363,58 +377,58 @@ static int32_t CRYPT_RSA_GetPrvKey(const CRYPT_RSA_Ctx *ctx, CRYPT_RsaPrv *prv)
             return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
         }
 
-        memcpy(prv->n, ctx->PrivateKey->m + sizeof(ctx->PrivateKey->m) - bytes, bytes);
+        memcpy(prv->n, ctx->privateKey->m + sizeof(ctx->privateKey->m) - bytes, bytes);
         prv->nLen = bytes;
-        memcpy(prv->d, ctx->PrivateKey->d + sizeof(ctx->PrivateKey->d) - bytes, bytes);
+        memcpy(prv->d, ctx->privateKey->d + sizeof(ctx->privateKey->d) - bytes, bytes);
         prv->dLen = bytes;
 
         if (prv->e != NULL) {
             if (prv->eLen < bytes) {
                 return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
             }
-            memcpy(prv->e, ctx->PrivateKey->e + sizeof(ctx->PrivateKey->e) - bytes, bytes);
+            memcpy(prv->e, ctx->privateKey->e + sizeof(ctx->privateKey->e) - bytes, bytes);
             prv->eLen = bytes;
         }
         if (prv->p != NULL) {
             if (prv->pLen < hbytes) {
                 return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
             }
-            memcpy(prv->p, ctx->PrivateKey->prime[0] + sizeof(ctx->PrivateKey->prime[0]) - hbytes, hbytes);
+            memcpy(prv->p, ctx->privateKey->prime[0] + sizeof(ctx->privateKey->prime[0]) - hbytes, hbytes);
             prv->pLen = hbytes;
         }
         if (prv->q != NULL) {
             if (prv->qLen < hbytes) {
                 return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
             }
-            memcpy(prv->q, ctx->PrivateKey->prime[1] + sizeof(ctx->PrivateKey->prime[1]) - hbytes, hbytes);
+            memcpy(prv->q, ctx->privateKey->prime[1] + sizeof(ctx->privateKey->prime[1]) - hbytes, hbytes);
             prv->qLen = hbytes;
         }
         if (prv->dP != NULL) {
             if (prv->dPLen < hbytes) {
                 return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
             }
-            memcpy(prv->dP, ctx->PrivateKey->pexp[0] + sizeof(ctx->PrivateKey->pexp[0]) - hbytes, hbytes);
+            memcpy(prv->dP, ctx->privateKey->pexp[0] + sizeof(ctx->privateKey->pexp[0]) - hbytes, hbytes);
             prv->dPLen = hbytes;
         }
         if (prv->dQ != NULL) {
             if (prv->dQLen < hbytes) {
                 return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
             }
-            memcpy(prv->dQ, ctx->PrivateKey->pexp[1] + sizeof(ctx->PrivateKey->pexp[1]) - hbytes, hbytes);
+            memcpy(prv->dQ, ctx->privateKey->pexp[1] + sizeof(ctx->privateKey->pexp[1]) - hbytes, hbytes);
             prv->dQLen = hbytes;
         }
         if (prv->qInv != NULL) {
             if (prv->qInvLen < hbytes) {
                 return CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
             }
-            memcpy(prv->qInv, ctx->PrivateKey->coef + sizeof(ctx->PrivateKey->coef) - hbytes, hbytes);
+            memcpy(prv->qInv, ctx->privateKey->coef + sizeof(ctx->privateKey->coef) - hbytes, hbytes);
             prv->qInvLen = hbytes;
         }
     }
     return CRYPT_SUCCESS;
 }
 
-static int32_t CRYPT_RSA_GetPrvKeyEx(const CRYPT_RSA_Ctx *ctx, BSL_Param *para)
+static int32_t CRYPT_RSA_GetPrvKeyEx(const SDFP_RSA_Ctx *ctx, BSL_Param *para)
 {
     if (para == NULL) {
         return CRYPT_NULL_INPUT;
@@ -455,9 +469,10 @@ static int32_t CRYPT_RSA_GetPrvKeyEx(const CRYPT_RSA_Ctx *ctx, BSL_Param *para)
     return ret;
 }
 
-static int32_t CRYPT_RSA_GetPubKey(const CRYPT_RSA_Ctx *ctx, CRYPT_RsaPub *pub)
+static int32_t CRYPT_RSA_GetPubKey(const SDFP_RSA_Ctx *ctx, CRYPT_RsaPub *pub)
 {
-    RSArefPublicKey *PublicKey = NULL;
+    RsaPubKey *publicKey = NULL;
+    bool needFree = false;
     int32_t ret;
 
     if (ctx == NULL || pub == NULL) {
@@ -466,44 +481,47 @@ static int32_t CRYPT_RSA_GetPubKey(const CRYPT_RSA_Ctx *ctx, CRYPT_RsaPub *pub)
     if (pub->n == NULL || pub->e == NULL) {
         return CRYPT_NULL_INPUT;
     }
-    if (ctx->PublicKey == NULL && ctx->KeyIndex == 0) {
+    if (ctx->publicKey == NULL && ctx->keyIndex == SDFP_INVALID_KEY_INDEX) {
         return CRYPT_RSA_ERR_NO_PUBKEY_INFO;
     }
 
-    if (ctx->PublicKey != NULL) {
-        PublicKey = ctx->PublicKey;
+    if (ctx->publicKey != NULL) {
+        publicKey = ctx->publicKey;
     } else {
-        PublicKey = BSL_SAL_Calloc(1u, sizeof(RSArefPublicKey));
-        if (PublicKey == NULL) {
+        RSArefPublicKey sdfPub = {0};
+        ret = (ctx->keyUsage == KEY_USAGE_ENC)
+            ? SDF_DL_ExportEncPublicKey_RSA(ctx->hSessionHandle, ctx->keyIndex, &sdfPub)
+            : SDF_DL_ExportSignPublicKey_RSA(ctx->hSessionHandle, ctx->keyIndex, &sdfPub);
+        if (ret != SDR_OK) {
+            BSL_ERR_PUSH_ERROR(ret);
+            return SDFP_ERR_EXPORT_PUB_KEY;
+        }
+        publicKey = BSL_SAL_Calloc(1u, sizeof(RsaPubKey));
+        if (publicKey == NULL) {
             return CRYPT_MEM_ALLOC_FAIL;
         }
-
-        ret = SDF_ExportSignPublicKey_RSA(ctx->hSessionHandle, ctx->KeyIndex, PublicKey);
-        if (ret != SDR_OK) {
-            LOG_ERROR("SDF_ExportSignPublicKey_RSA error, ret = %08x", ret);
-            ret = BSL_INTERNAL_EXCEPTION;
-            goto ERR;
-        }
+        ToPubKey(&sdfPub, publicKey);
+        needFree = true;
     }
-    uint32_t bytes = BN_BITS_TO_BYTES(PublicKey->bits);
+    uint32_t bytes = BN_BITS_TO_BYTES(publicKey->bits);
     if (pub->nLen < bytes || pub->eLen < bytes) {
         ret = CRYPT_RSA_BUFF_LEN_NOT_ENOUGH;
         goto ERR;
     }
-    memcpy(pub->n, PublicKey->m + sizeof(PublicKey->m) - bytes, bytes);
+    memcpy(pub->n, publicKey->m + sizeof(publicKey->m) - bytes, bytes);
     pub->nLen = bytes; 
-    memcpy(pub->e, PublicKey->e + sizeof(PublicKey->e) - bytes, bytes);
+    memcpy(pub->e, publicKey->e + sizeof(publicKey->e) - bytes, bytes);
     pub->eLen = bytes;
 
     ret = CRYPT_SUCCESS;
 ERR:
-    if (PublicKey != ctx->PublicKey) {
-        BSL_SAL_Free(PublicKey);
+    if (needFree) {
+        BSL_SAL_Free(publicKey);
     }
     return ret;
 }
 
-static int32_t CRYPT_RSA_GetPubKeyEx(const CRYPT_RSA_Ctx *ctx, BSL_Param *para)
+static int32_t CRYPT_RSA_GetPubKeyEx(const SDFP_RSA_Ctx *ctx, BSL_Param *para)
 {
     if (para == NULL) {
         return CRYPT_NULL_INPUT;
@@ -520,63 +538,61 @@ static int32_t CRYPT_RSA_GetPubKeyEx(const CRYPT_RSA_Ctx *ctx, BSL_Param *para)
     return ret;
 }
 
-static void CRYPT_RSA_FreeCtx(CRYPT_RSA_Ctx *ctx)
+static void CRYPT_RSA_FreeCtx(SDFP_RSA_Ctx *ctx)
 {
     if (ctx == NULL) {
         return;
     }
 
-    BSL_SAL_Free(ctx->PrivateKey);
-    BSL_SAL_Free(ctx->PublicKey);
+    if (ctx->privateKey != NULL) {
+        (void)memset(ctx->privateKey, 0, sizeof(RsaPrvKey));
+        BSL_SAL_Free(ctx->privateKey);
+    }
+    BSL_SAL_Free(ctx->publicKey);
     BSL_SAL_Free(ctx->e);
     BSL_SAL_Free(ctx->label.data);
     if (ctx->pass != NULL) {
         (void)memset(ctx->pass, 0, ctx->passLen);
         BSL_SAL_Free(ctx->pass);
     }
-    SDF_CloseSession(ctx->hSessionHandle);
-    SDF_CloseDevice(ctx->hDeviceHandle);
+    SDF_DL_CloseSession(ctx->hSessionHandle);
     BSL_SAL_Free(ctx);
 }
 
-static CRYPT_RSA_Ctx *CRYPT_RSA_DupCtx(CRYPT_RSA_Ctx *ctx)
+static SDFP_RSA_Ctx *CRYPT_RSA_DupCtx(SDFP_RSA_Ctx *ctx)
 {
     int32_t ret;
 
     if (ctx == NULL) {
         return NULL;
     }
-    CRYPT_RSA_Ctx *newCtx = NULL;
-    newCtx = BSL_SAL_Calloc(1u, sizeof(CRYPT_RSA_Ctx));
+    SDFP_RSA_Ctx *newCtx = NULL;
+    newCtx = BSL_SAL_Calloc(1u, sizeof(SDFP_RSA_Ctx));
     if (newCtx == NULL) {
         return NULL;
     }
 
-    if (ctx->PublicKey != NULL) {
-        newCtx->PublicKey = BSL_SAL_Calloc(1u, sizeof(RSArefPublicKey));
-        if (newCtx->PublicKey == NULL)
-            goto ERR;
-
-        *(newCtx->PublicKey) = *(ctx->PublicKey);
-    }
-    if (ctx->PrivateKey != NULL) {
-        newCtx->PrivateKey = BSL_SAL_Calloc(1u, sizeof(RSArefPrivateKey));
-        if (newCtx->PrivateKey == NULL)
-            goto ERR;
-
-        *(newCtx->PrivateKey) = *(ctx->PrivateKey);
-    }
-    if (ctx->hDeviceHandle != NULL) {
-        ret = SDF_OpenDevice(&newCtx->hDeviceHandle);
-        if (ret != SDR_OK) {
-            LOG_ERROR("SDF_OpenDevice error, ret = %08x", ret);
+    if (ctx->publicKey != NULL) {
+        newCtx->publicKey = BSL_SAL_Calloc(1u, sizeof(RsaPubKey));
+        if (newCtx->publicKey == NULL) {
             goto ERR;
         }
+
+        *(newCtx->publicKey) = *(ctx->publicKey);
     }
+    if (ctx->privateKey != NULL) {
+        newCtx->privateKey = BSL_SAL_Calloc(1u, sizeof(RsaPrvKey));
+        if (newCtx->privateKey == NULL) {
+            goto ERR;
+        }
+
+        *(newCtx->privateKey) = *(ctx->privateKey);
+    }
+    newCtx->hDeviceHandle = ctx->hDeviceHandle;
     if (ctx->hSessionHandle != NULL) {
-        ret = SDF_OpenSession(newCtx->hDeviceHandle, &newCtx->hSessionHandle);
+        ret = SDF_DL_OpenSession(newCtx->hDeviceHandle, &newCtx->hSessionHandle);
         if (ret != SDR_OK) {
-            LOG_ERROR("SDF_OpenSession error, ret = %08x", ret);
+            BSL_ERR_PUSH_ERROR(ret);
             goto ERR;
         }
     }
@@ -588,7 +604,8 @@ static CRYPT_RSA_Ctx *CRYPT_RSA_DupCtx(CRYPT_RSA_Ctx *ctx)
     newCtx->label.len = ctx->label.len;
 
     newCtx->bits = ctx->bits;
-    newCtx->KeyIndex = ctx->KeyIndex;
+    newCtx->keyIndex = ctx->keyIndex;
+    newCtx->keyUsage = ctx->keyUsage;
     newCtx->pad = ctx->pad;
 
     if (ctx->pass != NULL && ctx->passLen > 0) {
@@ -607,7 +624,7 @@ ERR:
     return NULL;
 }
 
-static int32_t CRYPT_RSA_Check(uint32_t checkType, const CRYPT_RSA_Ctx *pkey1, const CRYPT_RSA_Ctx *pkey2)
+static int32_t CRYPT_RSA_Check(uint32_t checkType, const SDFP_RSA_Ctx *pkey1, const SDFP_RSA_Ctx *pkey2)
 {
     (void)pkey1;
     (void)pkey2;
@@ -620,27 +637,27 @@ static int32_t CRYPT_RSA_Check(uint32_t checkType, const CRYPT_RSA_Ctx *pkey1, c
     }
 }
 
-static int32_t CRYPT_RSA_Cmp(const CRYPT_RSA_Ctx *a, const CRYPT_RSA_Ctx *b)
+static int32_t CRYPT_RSA_Cmp(const SDFP_RSA_Ctx *a, const SDFP_RSA_Ctx *b)
 {
     RETURN_RET_IF(a == NULL || b == NULL, CRYPT_NULL_INPUT);
 
-    RETURN_RET_IF(a->PublicKey == NULL || b->PublicKey == NULL, CRYPT_RSA_NO_KEY_INFO);
+    RETURN_RET_IF(a->publicKey == NULL || b->publicKey == NULL, CRYPT_RSA_NO_KEY_INFO);
 
-    uint32_t bytes = BN_BITS_TO_BYTES(a->PublicKey->bits);
-    uint32_t bytes1 = BN_BITS_TO_BYTES(b->PublicKey->bits);
+    uint32_t bytes = BN_BITS_TO_BYTES(a->publicKey->bits);
+    uint32_t bytes1 = BN_BITS_TO_BYTES(b->publicKey->bits);
     if (bytes != bytes1) {
         return CRYPT_RSA_PUBKEY_NOT_EQUAL;
     }
-    RETURN_RET_IF(memcmp(a->PublicKey->m + sizeof(a->PublicKey->m) - bytes,
-                         b->PublicKey->m + sizeof(b->PublicKey->m) - bytes, bytes) != 0 ||
-                  memcmp(a->PublicKey->e + sizeof(a->PublicKey->e) - bytes,
-                         b->PublicKey->e + sizeof(b->PublicKey->e) - bytes, bytes) != 0,
+    RETURN_RET_IF(memcmp(a->publicKey->m + sizeof(a->publicKey->m) - bytes,
+                         b->publicKey->m + sizeof(b->publicKey->m) - bytes, bytes) != 0 ||
+                  memcmp(a->publicKey->e + sizeof(a->publicKey->e) - bytes,
+                         b->publicKey->e + sizeof(b->publicKey->e) - bytes, bytes) != 0,
                   CRYPT_RSA_PUBKEY_NOT_EQUAL);
 
     return CRYPT_SUCCESS;
 }
 
-static int32_t SetEmsaPkcsV15(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
+static int32_t SetEmsaPkcsV15(SDFP_RSA_Ctx *ctx, void *val, uint32_t len)
 {
     if (val == NULL) {
         return CRYPT_NULL_INPUT;
@@ -671,10 +688,8 @@ static int32_t MdIdCheckSha1Sha2(CRYPT_MD_AlgId id)
     return CRYPT_SUCCESS;
 }
 
-uint32_t CRYPT_RSA_GetBits_ex(const CRYPT_RSA_Ctx *ctx)
+uint32_t CRYPT_RSA_GetBits_ex(const SDFP_RSA_Ctx *ctx)
 {
-    RSArefPublicKey *PublicKey = NULL;
-    int32_t bits = 0;
     int32_t ret;
     
     if (ctx == NULL) {
@@ -683,27 +698,23 @@ uint32_t CRYPT_RSA_GetBits_ex(const CRYPT_RSA_Ctx *ctx)
     if (ctx->bits != 0) {
         return ctx->bits;
     }
-    if (ctx->PrivateKey != NULL) {
-        return ctx->PrivateKey->bits;
+    if (ctx->privateKey != NULL) {
+        return ctx->privateKey->bits;
     }
-    if (ctx->PublicKey != NULL) {
-        return ctx->PublicKey->bits;
+    if (ctx->publicKey != NULL) {
+        return ctx->publicKey->bits;
     }
-    if (ctx->KeyIndex != 0) {
-        PublicKey = BSL_SAL_Calloc(1u, sizeof(RSArefPublicKey));
-        if (PublicKey == NULL) {
-            return 0;
-        }
+    if (ctx->keyIndex >= 0) {
+        RSArefPublicKey sdfPub = {0};
 
-        ret = SDF_ExportEncPublicKey_RSA(ctx->hSessionHandle, ctx->KeyIndex, PublicKey);
+        ret = (ctx->keyUsage == KEY_USAGE_ENC)
+            ? SDF_DL_ExportEncPublicKey_RSA(ctx->hSessionHandle, ctx->keyIndex, &sdfPub)
+            : SDF_DL_ExportSignPublicKey_RSA(ctx->hSessionHandle, ctx->keyIndex, &sdfPub);
         if (ret != SDR_OK) {
-            LOG_ERROR("SDF_ExportEncPublicKey_RSA error, ret = %08x", ret);
-            BSL_SAL_Free(PublicKey);
+            BSL_ERR_PUSH_ERROR(ret);
             return 0;
         }
-        bits = PublicKey->bits;
-        BSL_SAL_Free(PublicKey);
-        return bits;
+        return sdfPub.bits;
     }
     return 0;
 }
@@ -730,7 +741,7 @@ static int32_t BN_SecBits(int32_t pubLen, int32_t prvLen)
     return (bits < 80) ? 0 : bits;
 }  
 
-int32_t CRYPT_RSA_GetSecBits_ex(const CRYPT_RSA_Ctx *ctx)
+int32_t CRYPT_RSA_GetSecBits_ex(const SDFP_RSA_Ctx *ctx)
 {
     if (ctx == NULL) {
         return 0;
@@ -739,17 +750,17 @@ int32_t CRYPT_RSA_GetSecBits_ex(const CRYPT_RSA_Ctx *ctx)
     return BN_SecBits(bits, -1);
 }
 
-uint32_t CRYPT_RSA_GetSignLen_ex(const CRYPT_RSA_Ctx *ctx)
+uint32_t CRYPT_RSA_GetSignLen_ex(const SDFP_RSA_Ctx *ctx)
 {
     return BN_BITS_TO_BYTES(CRYPT_RSA_GetBits_ex(ctx));
 }
 
-static uint32_t RSAGetKeyLen(CRYPT_RSA_Ctx *ctx)
+static uint32_t RSAGetKeyLen(SDFP_RSA_Ctx *ctx)
 {
     return BN_BITS_TO_BYTES(CRYPT_RSA_GetBits_ex(ctx));
 }
 
-static int32_t SetEmsaPss(CRYPT_RSA_Ctx *ctx, RSA_PadingPara *pad)
+static int32_t SetEmsaPss(SDFP_RSA_Ctx *ctx, RSA_PadingPara *pad)
 {
     uint32_t bits = CRYPT_RSA_GetBits_ex(ctx);
     if (bits == 0) {
@@ -781,7 +792,7 @@ static int32_t SetEmsaPss(CRYPT_RSA_Ctx *ctx, RSA_PadingPara *pad)
     return CRYPT_SUCCESS;
 }
 
-static int32_t RsaSetPss(CRYPT_RSA_Ctx *ctx, BSL_Param *param)
+static int32_t RsaSetPss(SDFP_RSA_Ctx *ctx, BSL_Param *param)
 {
     int32_t ret;
     uint32_t len = 0;
@@ -816,12 +827,12 @@ ERR:
     return ret;
 }
 
-static int32_t SetSalt(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
+static int32_t SetSalt(SDFP_RSA_Ctx *ctx, void *val, uint32_t len)
 {
     if (val == NULL || len == 0) {
         return CRYPT_NULL_INPUT;
     }
-    if (ctx->PrivateKey == NULL) {
+    if (ctx->privateKey == NULL) {
         return CRYPT_RSA_NO_KEY_INFO;
     }
     if (ctx->pad.type != EMSA_PSS) {
@@ -843,7 +854,7 @@ static int32_t SetSalt(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
     return CRYPT_SUCCESS;
 }
 
-static int32_t GetSaltLen(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
+static int32_t GetSaltLen(SDFP_RSA_Ctx *ctx, void *val, uint32_t len)
 {
     if (val == NULL || len == 0) {
         return CRYPT_NULL_INPUT;
@@ -851,7 +862,7 @@ static int32_t GetSaltLen(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
     if (len != sizeof(int32_t)) {
         return CRYPT_RSA_GET_SALT_LEN_ERROR;
     }
-    if (ctx->PrivateKey == NULL && ctx->PublicKey == NULL) {
+    if (ctx->privateKey == NULL && ctx->publicKey == NULL) {
         return CRYPT_RSA_NO_KEY_INFO;
     }
     if (ctx->pad.type != EMSA_PSS) {
@@ -880,7 +891,7 @@ static int32_t GetSaltLen(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
     return CRYPT_SUCCESS;
 }
 
-static int32_t GetPadding(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
+static int32_t GetPadding(SDFP_RSA_Ctx *ctx, void *val, uint32_t len)
 {
     RSA_PadType *valTmp = val;
     if (val == NULL) {
@@ -893,7 +904,7 @@ static int32_t GetPadding(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
     return CRYPT_SUCCESS;
 }
 
-static int32_t GetMd(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
+static int32_t GetMd(SDFP_RSA_Ctx *ctx, void *val, uint32_t len)
 {
     CRYPT_MD_AlgId *valTmp = val;
     if (val == NULL) {
@@ -911,7 +922,7 @@ static int32_t GetMd(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
     return CRYPT_SUCCESS;
 }
 
-static int32_t GetMgf(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
+static int32_t GetMgf(SDFP_RSA_Ctx *ctx, void *val, uint32_t len)
 {
     CRYPT_MD_AlgId *valTmp = val;
     if (val == NULL) {
@@ -927,7 +938,7 @@ static int32_t GetMgf(CRYPT_RSA_Ctx *ctx, void *val, uint32_t len)
     return CRYPT_SUCCESS;
 }
 
-static void SetOaep(CRYPT_RSA_Ctx *ctx, const RSA_PadingPara *val)
+static void SetOaep(SDFP_RSA_Ctx *ctx, const RSA_PadingPara *val)
 {
     (void)memset(&(ctx->pad), 0, sizeof(RSAPad));
     (void)memcpy(&(ctx->pad.para.oaep), val, sizeof(RSA_PadingPara));
@@ -935,7 +946,7 @@ static void SetOaep(CRYPT_RSA_Ctx *ctx, const RSA_PadingPara *val)
     return;
 }
 
-static int32_t RsaSetOaep(CRYPT_RSA_Ctx *ctx, BSL_Param *param)
+static int32_t RsaSetOaep(SDFP_RSA_Ctx *ctx, BSL_Param *param)
 {
     int32_t ret;
     uint32_t len = 0;
@@ -967,7 +978,7 @@ ERR:
     return ret;
 }
 
-static int32_t SetOaepLabel(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t len)
+static int32_t SetOaepLabel(SDFP_RSA_Ctx *ctx, const void *val, uint32_t len)
 {
     uint8_t *data = NULL;
     // val can be NULL
@@ -991,7 +1002,7 @@ static int32_t SetOaepLabel(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t len)
     return CRYPT_SUCCESS;
 }
 
-static int32_t SetRsaesPkcsV15(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t len)
+static int32_t SetRsaesPkcsV15(SDFP_RSA_Ctx *ctx, const void *val, uint32_t len)
 {
     if (val == NULL) {
         return CRYPT_NULL_INPUT;
@@ -1006,7 +1017,7 @@ static int32_t SetRsaesPkcsV15(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t len
     return CRYPT_SUCCESS;
 }
 
-static int32_t SetRsaesPkcsV15Tls(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t len)
+static int32_t SetRsaesPkcsV15Tls(SDFP_RSA_Ctx *ctx, const void *val, uint32_t len)
 {
     int32_t ret = SetRsaesPkcsV15(ctx, val, len);
     if (ret != CRYPT_SUCCESS) {
@@ -1016,7 +1027,7 @@ static int32_t SetRsaesPkcsV15Tls(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t 
     return CRYPT_SUCCESS;
 }
 
-static int32_t SetRsaPad(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t len)
+static int32_t SetRsaPad(SDFP_RSA_Ctx *ctx, const void *val, uint32_t len)
 {
     if (val == NULL) {
         return CRYPT_NULL_INPUT;
@@ -1034,7 +1045,7 @@ static int32_t SetRsaPad(CRYPT_RSA_Ctx *ctx, const void *val, uint32_t len)
     return CRYPT_SUCCESS;
 }
 
-static int32_t RsaCommonCtrl(CRYPT_RSA_Ctx *ctx, int32_t opt, void *val, uint32_t len)
+static int32_t RsaCommonCtrl(SDFP_RSA_Ctx *ctx, int32_t opt, void *val, uint32_t len)
 {
     switch (opt) {
         case CRYPT_CTRL_GET_BITS:
@@ -1049,7 +1060,56 @@ static int32_t RsaCommonCtrl(CRYPT_RSA_Ctx *ctx, int32_t opt, void *val, uint32_
     }
 }
 
-static int32_t CRYPT_RSA_Ctrl(CRYPT_RSA_Ctx *ctx, int32_t opt, void *val, uint32_t len)
+static int32_t SdfParamCtrl(int32_t *keyIndex, uint32_t *keyUsage,
+    int32_t opt, void *val, uint32_t len)
+{
+    if (val == NULL || len != sizeof(uint32_t)) {
+        return -1;
+    }
+    switch (opt) {
+        case CRYPT_CTRL_KEY_INDEX: {
+            uint32_t idx = *(uint32_t *)val;
+            if (idx > INT32_MAX) {
+                return -1;
+            }
+            *keyIndex = (int32_t)idx;
+            return 0;
+        }
+        case CRYPT_CTRL_GET_KEY_INDEX:
+            *(int32_t *)val = *keyIndex;
+            return 0;
+        case CRYPT_CTRL_KEY_USAGE:
+            *keyUsage = *(uint32_t *)val;
+            return 0;
+        case CRYPT_CTRL_GET_KEY_USAGE:
+            *(uint32_t *)val = *keyUsage;
+            return 0;
+        default:
+            return 1;
+    }
+}
+
+static int32_t SetKeyPass(uint8_t **pass, uint32_t *passLen, const void *val, uint32_t len)
+{
+    if (*pass != NULL) {
+        memset(*pass, 0, *passLen);
+        BSL_SAL_Free(*pass);
+        *pass = NULL;
+        *passLen = 0;
+    }
+    if (val == NULL || len == 0) {
+        return CRYPT_SUCCESS;  /* clear pass, revert to default */
+    }
+    *pass = BSL_SAL_Calloc(1u, len);
+    if (*pass == NULL) {
+        return CRYPT_MEM_ALLOC_FAIL;
+    }
+    memcpy(*pass, val, len);
+    *passLen = len;
+    return CRYPT_SUCCESS;
+}
+
+static int32_t CRYPT_RSA_Ctrl(SDFP_RSA_Ctx *ctx, int32_t opt, void *val, uint32_t len)
 {
     if (ctx == NULL) {
         return CRYPT_NULL_INPUT;
@@ -1084,12 +1144,15 @@ static int32_t CRYPT_RSA_Ctrl(CRYPT_RSA_Ctx *ctx, int32_t opt, void *val, uint32
             return SetRsaPad(ctx, val, len);
         case CRYPT_CTRL_GET_SIGNLEN:
             return GetUintCtrl(ctx, val, len, (GetUintCallBack)CRYPT_RSA_GetSignLen_ex);
-        case CRYPT_PARAM_SDF_KEY_INDEX:
-            if (val == NULL || len != sizeof(uint32_t)) {
-                return CRYPT_INVALID_ARG;
-            }
-            ctx->KeyIndex = *(uint32_t *)val;
-            return CRYPT_SUCCESS;
+        case CRYPT_CTRL_KEY_INDEX:
+        case CRYPT_CTRL_GET_KEY_INDEX:
+        case CRYPT_CTRL_KEY_USAGE:
+        case CRYPT_CTRL_GET_KEY_USAGE: {
+            int32_t r = SdfParamCtrl(&ctx->keyIndex, &ctx->keyUsage, opt, val, len);
+            return (r < 0) ? CRYPT_INVALID_ARG : CRYPT_SUCCESS;
+        }
+        case CRYPT_CTRL_KEY_PASS:
+            return SetKeyPass(&ctx->pass, &ctx->passLen, val, len);
         default:
             return RsaCommonCtrl(ctx, opt, val, len);
     }
@@ -1122,14 +1185,24 @@ static bool IsExistRsaParam(const BSL_Param *params)
     return bits != NULL && e != NULL;
 }
 
-static int32_t CRYPT_RSA_Import(CRYPT_RSA_Ctx *ctx, const BSL_Param *params)
+static int32_t CRYPT_RSA_Import(SDFP_RSA_Ctx *ctx, const BSL_Param *params)
 {
     int32_t ret = CRYPT_SUCCESS;
 
-    /* Check for dedicated KeyIndex parameter first */
-    const BSL_Param *keyIdx = BSL_PARAM_FindConstParam(params, CRYPT_PARAM_SDF_KEY_INDEX);
+    /* Check for dedicated keyIndex parameter first */
+    const BSL_Param *keyIdx = BSL_PARAM_FindConstParam(params, CRYPT_CTRL_KEY_INDEX);
     if (keyIdx != NULL && keyIdx->value != NULL && keyIdx->valueLen == sizeof(uint32_t)) {
-        ctx->KeyIndex = *(const uint32_t *)keyIdx->value;
+        uint32_t idx = *(const uint32_t *)keyIdx->value;
+        if (idx > INT32_MAX) {
+            return CRYPT_INVALID_ARG;
+        }
+        ctx->keyIndex = (int32_t)idx;
+    }
+
+    /* Check for key usage parameter */
+    const BSL_Param *keyUsage = BSL_PARAM_FindConstParam(params, CRYPT_CTRL_KEY_USAGE);
+    if (keyUsage != NULL && keyUsage->value != NULL && keyUsage->valueLen == sizeof(uint32_t)) {
+        ctx->keyUsage = *(const uint32_t *)keyUsage->value;
     }
 
     if (IsExistPrvKeyParams(params)) {
@@ -1194,7 +1267,7 @@ static void InitRsaPrvKeyParams(BSL_Param *params, uint32_t *index, uint8_t *buf
     (*index)++;
 }
 
-static void ExportRsaPssParams(const CRYPT_RSA_Ctx *ctx, BSL_Param *params, uint32_t *index)
+static void ExportRsaPssParams(const SDFP_RSA_Ctx *ctx, BSL_Param *params, uint32_t *index)
 {
     (void)BSL_PARAM_InitValue(&params[*index], CRYPT_PARAM_RSA_MD_ID,
         BSL_PARAM_TYPE_UINT32, (void *)(uintptr_t)&ctx->pad.para.pss.mdId, sizeof(uint32_t));
@@ -1207,14 +1280,14 @@ static void ExportRsaPssParams(const CRYPT_RSA_Ctx *ctx, BSL_Param *params, uint
     params[(*index)++].useLen = sizeof(uint32_t);
 }
 
-static void ExportRsaPkcsParams(const CRYPT_RSA_Ctx *ctx, BSL_Param *params, uint32_t *index)
+static void ExportRsaPkcsParams(const SDFP_RSA_Ctx *ctx, BSL_Param *params, uint32_t *index)
 {
     (void)BSL_PARAM_InitValue(&params[*index], CRYPT_PARAM_RSA_MD_ID,
         BSL_PARAM_TYPE_UINT32, (void *)(uintptr_t)&ctx->pad.para.pkcsv15.mdId, sizeof(uint32_t));
     params[(*index)++].useLen = sizeof(uint32_t);
 }
 
-static int32_t CRYPT_RSA_Export(const CRYPT_RSA_Ctx *ctx, BSL_Param *params)
+static int32_t CRYPT_RSA_Export(const SDFP_RSA_Ctx *ctx, BSL_Param *params)
 {
     if (ctx == NULL || params == NULL) {
         return CRYPT_NULL_INPUT;
@@ -1227,10 +1300,10 @@ static int32_t CRYPT_RSA_Export(const CRYPT_RSA_Ctx *ctx, BSL_Param *params)
         return CRYPT_RSA_NO_KEY_INFO;
     }
     uint32_t bytes = BN_BITS_TO_BYTES(keyBits);
-    uint32_t keyIndex = ctx->KeyIndex;
-    BSL_Param rsaParams[14] = {
+    uint32_t keyIndex = (uint32_t)ctx->keyIndex;
+    BSL_Param rsaParams[16] = {
         {CRYPT_PARAM_RSA_BITS, BSL_PARAM_TYPE_UINT32, &keyBits, sizeof(uint32_t), sizeof(uint32_t)},
-        {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, BSL_PARAM_END};
+        {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, BSL_PARAM_END};
     int32_t ret = CRYPT_GetPkeyProcessParams_ex(params, &processCb, &args);
     if (ret != CRYPT_SUCCESS) {
         return ret;
@@ -1239,13 +1312,18 @@ static int32_t CRYPT_RSA_Export(const CRYPT_RSA_Ctx *ctx, BSL_Param *params)
     if (buffer == NULL) {
         return CRYPT_MEM_ALLOC_FAIL;
     }
-    if (ctx->KeyIndex != 0) {
-        (void)BSL_PARAM_InitValue(&rsaParams[index], CRYPT_PARAM_SDF_KEY_INDEX,
+    if (ctx->keyIndex >= 0) {
+        (void)BSL_PARAM_InitValue(&rsaParams[index], CRYPT_CTRL_KEY_INDEX,
             BSL_PARAM_TYPE_UINT32, &keyIndex, sizeof(keyIndex));
         rsaParams[index].useLen = sizeof(keyIndex);
         index++;
+        uint32_t keyUsage = ctx->keyUsage;
+        (void)BSL_PARAM_InitValue(&rsaParams[index], CRYPT_CTRL_KEY_USAGE,
+            BSL_PARAM_TYPE_UINT32, &keyUsage, sizeof(keyUsage));
+        rsaParams[index].useLen = sizeof(keyUsage);
+        index++;
     }
-    if (ctx->PublicKey != NULL) {
+    if (ctx->publicKey != NULL) {
         InitRsaPubKeyParams(rsaParams, &index, buffer, bytes);
         ret = CRYPT_RSA_GetPubKeyEx(ctx, rsaParams);
         if (ret != CRYPT_SUCCESS) {
@@ -1253,7 +1331,7 @@ static int32_t CRYPT_RSA_Export(const CRYPT_RSA_Ctx *ctx, BSL_Param *params)
             return ret;
         }
     }
-    if (ctx->PrivateKey != NULL) {
+    if (ctx->keyIndex == SDFP_INVALID_KEY_INDEX && ctx->privateKey != NULL) {
         InitRsaPrvKeyParams(rsaParams, &index, buffer, bytes);
         ret = CRYPT_RSA_GetPrvKeyEx(ctx, rsaParams);
         if (ret != CRYPT_SUCCESS) {
