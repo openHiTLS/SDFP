@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "sdf_dl.h"
+#include "sdfp_errno.h"
 #include "bsl_err.h"
 
 /* Function pointer types */
@@ -54,6 +55,7 @@ typedef int (*fn_GenerateKeyWithECC)(void *, unsigned char *, unsigned int,
 typedef int (*fn_GenerateAgreementDataAndKeyWithECC)(void *, unsigned int, unsigned int,
     unsigned char *, unsigned int, unsigned char *, unsigned int,
     ECCrefPublicKey *, ECCrefPublicKey *, ECCrefPublicKey *, ECCrefPublicKey *, void **);
+typedef int (*fn_DestroyKey)(void *, void *);
 
 /* Internal function pointer table */
 static struct {
@@ -88,6 +90,7 @@ static struct {
     fn_GenerateAgreementDataWithECC     genAgreementDataEcc;
     fn_GenerateKeyWithECC               genKeyWithEcc;
     fn_GenerateAgreementDataAndKeyWithECC genAgreementDataAndKeyEcc;
+    fn_DestroyKey                       destroyKey;
 } g_sdfFunc = {0};
 
 static void *g_sdfLibHandle = NULL;
@@ -95,27 +98,27 @@ static void *g_sdfLibHandle = NULL;
 #define LOAD_SYM(field, sdfName) do { \
     g_sdfFunc.field = (typeof(g_sdfFunc.field))dlsym(g_sdfLibHandle, #sdfName); \
     if (g_sdfFunc.field == NULL) { \
-        BSL_ERR_PUSH_ERROR(BSL_INTERNAL_EXCEPTION); \
+        BSL_ERR_PUSH_ERROR(SDFP_ERR_DLSYM_FAILED); \
         SDF_DL_Unload(); \
-        return -1; \
+        return SDFP_ERR_DLSYM_FAILED; \
     } \
 } while (0)
 
 int32_t SDF_DL_Load(const char *libPath)
 {
     if (libPath == NULL) {
-        BSL_ERR_PUSH_ERROR(BSL_NULL_INPUT);
-        return -1;
+        BSL_ERR_PUSH_ERROR(SDFP_ERR_NULL_INPUT);
+        return SDFP_ERR_NULL_INPUT;
     }
 
     if (g_sdfLibHandle != NULL) {
-        return 0;
+        return SDFP_SUCCESS;
     }
 
     g_sdfLibHandle = dlopen(libPath, RTLD_NOW | RTLD_LOCAL);
     if (g_sdfLibHandle == NULL) {
-        BSL_ERR_PUSH_ERROR(BSL_INTERNAL_EXCEPTION);
-        return -1;
+        BSL_ERR_PUSH_ERROR(SDFP_ERR_LOAD_FAILED);
+        return SDFP_ERR_LOAD_FAILED;
     }
 
     LOAD_SYM(openDevice,              SDF_OpenDevice);
@@ -154,8 +157,9 @@ int32_t SDF_DL_Load(const char *libPath)
     LOAD_SYM(genAgreementDataEcc,     SDF_GenerateAgreementDataWithECC);
     LOAD_SYM(genKeyWithEcc,           SDF_GenerateKeyWithECC);
     LOAD_SYM(genAgreementDataAndKeyEcc, SDF_GenerateAgreementDataAndKeyWithECC);
+    LOAD_SYM(destroyKey,              SDF_DestroyKey);
 
-    return 0;
+    return SDFP_SUCCESS;
 }
 
 void SDF_DL_Unload(void)
@@ -169,7 +173,7 @@ void SDF_DL_Unload(void)
 
 /* ======== Wrapper functions ======== */
 
-#define SDF_DL_ERR_NOT_LOADED  SDR_UNKNOWERR
+#define SDF_DL_ERR_NOT_LOADED  SDFP_ERR_NOT_LOADED
 
 int SDF_DL_OpenDevice(void **phDeviceHandle)
 {
@@ -407,4 +411,10 @@ int SDF_DL_GenerateAgreementDataAndKeyWithECC(void *hSessionHandle, unsigned int
         pucResponseID, uiResponseIDLength, pucSponsorID, uiSponsorIDLength,
         pucSponsorPublicKey, pucSponsorTmpPublicKey, pucResponsePublicKey,
         pucResponseTmpPublicKey, phKeyHandle);
+}
+
+int SDF_DL_DestroyKey(void *hSessionHandle, void *hKeyHandle)
+{
+    if (g_sdfFunc.destroyKey == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.destroyKey(hSessionHandle, hKeyHandle);
 }

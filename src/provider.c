@@ -104,7 +104,7 @@ int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
         index++;
     }
     if (mgrCtrl == NULL) {
-        return CRYPT_PROVIDER_NOT_SUPPORT;
+        return SDFP_ERR_NULL_INPUT;
     }
     ret = mgrCtrl(mgrCtx, CRYPT_EAL_MGR_GETLIBCTX, &libCtx, 0);
     if (ret != CRYPT_SUCCESS) {
@@ -125,14 +125,14 @@ int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
         }
     }
     if (sdfLibPath == NULL) {
-        BSL_ERR_PUSH_ERROR(ret);
-        return CRYPT_INVALID_ARG;
+        BSL_ERR_PUSH_ERROR(SDFP_ERR_NULL_INPUT);
+        return SDFP_ERR_NULL_INPUT;
     }
     ret = SDF_DL_Load(sdfLibPath);
     if (ret != 0) {
         BSL_ERR_PUSH_ERROR(ret);
         BSL_SAL_Free(sdfLibPath);
-        return CRYPT_PROVIDER_NOT_SUPPORT;
+        return ret;
     }
 
     CRYPT_EAL_ProvCtx *temp = BSL_SAL_Calloc(1u, sizeof(CRYPT_EAL_ProvCtx));
@@ -151,7 +151,7 @@ int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
         BSL_SAL_Free(temp->sdfLibPath);
         BSL_SAL_Free(temp);
         SDF_DL_Unload();
-        return CRYPT_PROVIDER_NOT_SUPPORT;
+        return SDFP_ERR_OPEN_DEVICE;
     }
 
     /* Parse optional SDF key password from provider params */
@@ -173,5 +173,5 @@ int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
 
     *provCtx = temp;
     *outFuncs = g_EalProvOutFuncs;
-    return CRYPT_SUCCESS;
+    return SDFP_SUCCESS;
 }

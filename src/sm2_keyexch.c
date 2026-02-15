@@ -6,6 +6,7 @@
 #include "sm2_local.h"
 #include "provider.h"
 #include "bsl_err.h"
+#include "sdfp_errno.h"
 
 /* Field-by-field conversion helpers (same as in sm2_keymgmt.c / sm2_sign.c) */
 static void EccPubKeyToSdf(const EccPubKey *src, ECCrefPublicKey *dst)
@@ -45,38 +46,38 @@ static int32_t CRYPT_SM2_KapComputeKey(SDFP_SM2_Ctx *selfCtx, const SDFP_SM2_Ctx
 
     if (selfCtx->server == 1) {
         /* Sponsor: SDF_GenerateKeyWithECC
-         * Need: peerCtx->userId (responseID), peerCtx->PublicKey, peerCtx->tmpPubKey
+         * Need: peerCtx->userId (responseID), peerCtx->publicKey, peerCtx->tmpPubKey
          * Need: selfCtx->hAgreementHandle (from GENKEY step)
          */
         if (selfCtx->hAgreementHandle == NULL) {
-            BSL_ERR_PUSH_ERROR(ret);
+            BSL_ERR_PUSH_ERROR(CRYPT_SM2_NO_PRVKEY);
             return CRYPT_SM2_NO_PRVKEY;
         }
-        if (peerCtx->PublicKey == NULL || peerCtx->tmpPubKey == NULL) {
-            BSL_ERR_PUSH_ERROR(ret);
+        if (peerCtx->publicKey == NULL || peerCtx->tmpPubKey == NULL) {
+            BSL_ERR_PUSH_ERROR(CRYPT_SM2_NO_PUBKEY);
             return CRYPT_SM2_NO_PUBKEY;
         }
         ECCrefPublicKey sdfPeerPub = {0};
         ECCrefPublicKey sdfPeerTmpPub = {0};
-        EccPubKeyToSdf(peerCtx->PublicKey, &sdfPeerPub);
+        EccPubKeyToSdf(peerCtx->publicKey, &sdfPeerPub);
         EccPubKeyToSdf(peerCtx->tmpPubKey, &sdfPeerTmpPub);
 
         ret = SDF_DL_GenerateKeyWithECC(selfCtx->hSessionHandle,
                 (unsigned char *)peerCtx->userId, peerCtx->userIdLen,
                 &sdfPeerPub, &sdfPeerTmpPub,
                 selfCtx->hAgreementHandle, &hKeyHandle);
-        selfCtx->hAgreementHandle = NULL;  /* consumed */
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            return BSL_INTERNAL_EXCEPTION;
+            return SDFP_ERR_KEY_EXCHANGE;
         }
+        selfCtx->hAgreementHandle = NULL;  /* consumed */
     } else {
         /* Responder: SDF_GenerateAgreementDataAndKeyWithECC
-         * Need: selfCtx->KeyIndex, selfCtx->userId (responseID)
-         * Need: peerCtx->userId (sponsorID), peerCtx->PublicKey, peerCtx->tmpPubKey
+         * Need: selfCtx->keyIndex, selfCtx->userId (responseID)
+         * Need: peerCtx->userId (sponsorID), peerCtx->publicKey, peerCtx->tmpPubKey
          * Output: self public key, self tmp public key, key handle
          */
-        if (peerCtx->PublicKey == NULL || peerCtx->tmpPubKey == NULL) {
+        if (peerCtx->publicKey == NULL || peerCtx->tmpPubKey == NULL) {
             BSL_ERR_PUSH_ERROR(CRYPT_SM2_NO_PUBKEY);
             return CRYPT_SM2_NO_PUBKEY;
         }
@@ -84,32 +85,34 @@ static int32_t CRYPT_SM2_KapComputeKey(SDFP_SM2_Ctx *selfCtx, const SDFP_SM2_Ctx
         ECCrefPublicKey sdfSponsorTmpPub = {0};
         ECCrefPublicKey sdfSelfPub = {0};
         ECCrefPublicKey sdfSelfTmpPub = {0};
-        EccPubKeyToSdf(peerCtx->PublicKey, &sdfSponsorPub);
+        EccPubKeyToSdf(peerCtx->publicKey, &sdfSponsorPub);
         EccPubKeyToSdf(peerCtx->tmpPubKey, &sdfSponsorTmpPub);
 
         ret = SDF_DL_GenerateAgreementDataAndKeyWithECC(selfCtx->hSessionHandle,
-                selfCtx->KeyIndex, 128,
+                selfCtx->keyIndex, 128,
                 selfCtx->userId, selfCtx->userIdLen,       /* responseID */
                 (unsigned char *)peerCtx->userId, peerCtx->userIdLen,  /* sponsorID */
                 &sdfSponsorPub, &sdfSponsorTmpPub,
                 &sdfSelfPub, &sdfSelfTmpPub, &hKeyHandle);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            return BSL_INTERNAL_EXCEPTION;
+            return SDFP_ERR_KEY_EXCHANGE;
         }
 
         /* Save self public key if not set */
-        if (selfCtx->PublicKey == NULL) {
+        if (selfCtx->publicKey == NULL) {
             EccPubKey *pubKey = BSL_SAL_Calloc(1u, sizeof(EccPubKey));
             if (pubKey == NULL) {
+                (void)SDF_DL_DestroyKey(selfCtx->hSessionHandle, hKeyHandle);
                 return CRYPT_MEM_ALLOC_FAIL;
             }
             ToEccPubKey(&sdfSelfPub, pubKey);
-            selfCtx->PublicKey = pubKey;
+            selfCtx->publicKey = pubKey;
         }
         /* Save self ephemeral public key */
         EccPubKey *tmpKey = BSL_SAL_Calloc(1u, sizeof(EccPubKey));
         if (tmpKey == NULL) {
+            (void)SDF_DL_DestroyKey(selfCtx->hSessionHandle, hKeyHandle);
             return CRYPT_MEM_ALLOC_FAIL;
         }
         ToEccPubKey(&sdfSelfTmpPub, tmpKey);

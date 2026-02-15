@@ -8,6 +8,7 @@
 #include "sm2_local.h"
 #include "crypt_encode_internal.h"
 #include "bsl_err.h"
+#include "sdfp_errno.h"
 
 /* Field-by-field custom → SDF ECC key conversion */
 static void EccPubKeyToSdf(const EccPubKey *src, ECCrefPublicKey *dst)
@@ -39,7 +40,7 @@ static int32_t EncryptInputCheck(const SDFP_SM2_Ctx *ctx, const uint8_t *data, u
     if (*outlen < encodeLen) {
         return CRYPT_SM2_BUFF_LEN_NOT_ENOUGH;
     }
-    if (ctx->KeyIndex == 0 && ctx->PublicKey == NULL) {
+    if (ctx->keyIndex == SDFP_INVALID_KEY_INDEX && ctx->publicKey == NULL) {
         return CRYPT_SM2_NO_PUBKEY;
     }
     return CRYPT_SUCCESS;
@@ -62,23 +63,23 @@ static int32_t CRYPT_SM2_Encrypt(SDFP_SM2_Ctx *ctx, const uint8_t *data, uint32_
     }
 
     // support key index and external key both
-    if (ctx->KeyIndex != 0) {
-        ret = SDF_DL_InternalEncrypt_ECC(ctx->hSessionHandle, ctx->KeyIndex,
+    if (ctx->keyIndex >= 0) {
+        ret = SDF_DL_InternalEncrypt_ECC(ctx->hSessionHandle, ctx->keyIndex,
                 (unsigned char *)data, datalen, pucEncData);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
             BSL_SAL_Free(pucEncData);
-            return CRYPT_SM2_INVALID_PRVKEY;
+            return SDFP_ERR_ENCRYPT;
         }
     } else {
         ECCrefPublicKey sdfPub = {0};
-        EccPubKeyToSdf(ctx->PublicKey, &sdfPub);
+        EccPubKeyToSdf(ctx->publicKey, &sdfPub);
         ret = SDF_DL_ExternalEncrypt_ECC(ctx->hSessionHandle, SGD_SM2_3, &sdfPub,
                 (unsigned char *)data, datalen, pucEncData);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
             BSL_SAL_Free(pucEncData);
-            return CRYPT_SM2_INVALID_PRVKEY;
+            return SDFP_ERR_ENCRYPT;
         }
     }
 
@@ -109,7 +110,7 @@ static int32_t DecryptInputCheck(const SDFP_SM2_Ctx *ctx, const uint8_t *data, u
     if (ctx == NULL || data == NULL || datalen == 0 || out == NULL || outlen == NULL || *outlen == 0) {
         return CRYPT_NULL_INPUT;
     }
-    if (ctx->KeyIndex == 0 && ctx->PrivateKey == NULL) {
+    if (ctx->keyIndex == SDFP_INVALID_KEY_INDEX && ctx->privateKey == NULL) {
         return CRYPT_SM2_NO_PRVKEY;
     }
     return CRYPT_SUCCESS;
@@ -166,37 +167,37 @@ static int32_t CRYPT_SM2_Decrypt(SDFP_SM2_Ctx *ctx, const uint8_t *data, uint32_
 
     // Note that the decryption function is not included in GM/T 0018.
     // support key index and external key both
-    if (ctx->KeyIndex != 0) {
-        ret = SDF_DL_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex,
+    if (ctx->keyIndex >= 0) {
+        ret = SDF_DL_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex,
                 ctx->pass != NULL ? ctx->pass : (unsigned char *)DEFAULT_PASS,
                 ctx->pass != NULL ? ctx->passLen : DEFAULT_PASS_LEN);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
             BSL_SAL_Free(pucEncData);
-            return CRYPT_SM2_INVALID_PRVKEY;
+            return SDFP_ERR_GET_PRIV_ACCESS;
         }
-        ret = SDF_DL_InternalDecrypt_ECC(ctx->hSessionHandle, ctx->KeyIndex, pucEncData, out, outlen);
+        ret = SDF_DL_InternalDecrypt_ECC(ctx->hSessionHandle, ctx->keyIndex, pucEncData, out, outlen);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            (void)SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
+            (void)SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex);
             BSL_SAL_Free(pucEncData);
-            return CRYPT_SM2_DECRYPT_FAIL;
+            return SDFP_ERR_DECRYPT;
         }
-        ret = SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
+        ret = SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
             BSL_SAL_Free(pucEncData);
-            return CRYPT_SM2_INVALID_PRVKEY;
+            return SDFP_ERR_RELEASE_PRIV_ACCESS;
         }
     } else {
         ECCrefPrivateKey sdfPrv = {0};
-        EccPrvKeyToSdf(ctx->PrivateKey, &sdfPrv);
+        EccPrvKeyToSdf(ctx->privateKey, &sdfPrv);
         ret = SDF_DL_ExternalDecrypt_ECC(ctx->hSessionHandle, SGD_SM2_3, &sdfPrv, pucEncData, out, outlen);
         (void)memset(&sdfPrv, 0, sizeof(sdfPrv));
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
             BSL_SAL_Free(pucEncData);
-            return CRYPT_SM2_DECRYPT_FAIL;
+            return SDFP_ERR_DECRYPT;
         }
     }
 

@@ -28,10 +28,10 @@ typedef struct {
 } EccPrvKey;
 
 typedef struct {
-    uint32_t KeyIndex;
+    int32_t keyIndex;
     uint32_t keyUsage;     /* KEY_USAGE_SIGN (default) or KEY_USAGE_ENC */
-    EccPubKey *PublicKey;
-    EccPrvKey *PrivateKey;
+    EccPubKey *publicKey;
+    EccPrvKey *privateKey;
     uint8_t *userId;   // User ID
     uint32_t userIdLen;   // the length of User ID
 

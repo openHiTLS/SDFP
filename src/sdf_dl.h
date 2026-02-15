@@ -109,6 +109,9 @@ int SDF_DL_GenerateAgreementDataAndKeyWithECC(void *hSessionHandle, unsigned int
     ECCrefPublicKey *pucResponsePublicKey, ECCrefPublicKey *pucResponseTmpPublicKey,
     void **phKeyHandle);
 
+/* Key destruction */
+int SDF_DL_DestroyKey(void *hSessionHandle, void *hKeyHandle);
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus

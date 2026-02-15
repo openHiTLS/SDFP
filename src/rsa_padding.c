@@ -8,6 +8,7 @@
 #include "bsl_bytes.h"
 #include "crypt_utils.h"
 #include "rsa_local.h"
+#include "sdfp_errno.h"
 #include "bsl_err.h"
 
 static void MaskDB(uint8_t *maskedDB, uint32_t len, const uint8_t *salt, uint32_t saltLen, uint32_t msBit)
@@ -76,7 +77,7 @@ static int32_t GenPssSalt(SDFP_RSA_Ctx *ctx, CRYPT_Data *salt, CRYPT_MD_AlgId md
     if (ret != SDR_OK) {
         BSL_ERR_PUSH_ERROR(ret);
         BSL_SAL_FREE(salt->data);
-        ret = CRYPT_EAL_ERR_RAND_NO_WORKING;
+        ret = SDFP_ERR_GEN_RANDOM;
     }
     return ret;
 }
@@ -511,7 +512,7 @@ int32_t CRYPT_RSA_SetPkcs1Oaep_ex(SDFP_RSA_Ctx *ctx, const uint8_t *in, uint32_t
     ret = SDF_DL_GenerateRandom(ctx->hSessionHandle, hashLen, seed);
     if (ret != SDR_OK) {
         BSL_ERR_PUSH_ERROR(ret);
-        return CRYPT_EAL_ERR_RAND_NO_WORKING;
+        return SDFP_ERR_GEN_RANDOM;
     }
     uint8_t *db = seed + hashLen;
 
@@ -694,7 +695,7 @@ int32_t CRYPT_RSA_SetPkcsV15Type2_ex(SDFP_RSA_Ctx *ctx, const uint8_t *in, uint3
     ret = SDF_DL_GenerateRandom(ctx->hSessionHandle, psLen, ps);
     if (ret != SDR_OK) {
         BSL_ERR_PUSH_ERROR(ret);
-        return CRYPT_EAL_ERR_RAND_NO_WORKING;
+        return SDFP_ERR_GEN_RANDOM;
     }
     ps[psLen] = 0;
     for (i = 0; i < psLen; i++) {
@@ -706,7 +707,7 @@ int32_t CRYPT_RSA_SetPkcsV15Type2_ex(SDFP_RSA_Ctx *ctx, const uint8_t *in, uint3
             ret = SDF_DL_GenerateRandom(ctx->hSessionHandle, 1, ps + i);
             if (ret != SDR_OK) {
                 BSL_ERR_PUSH_ERROR(ret);
-                return CRYPT_EAL_ERR_RAND_NO_WORKING;
+                return SDFP_ERR_GEN_RANDOM;
             }
         } while (*(ps + i) == 0);
     }

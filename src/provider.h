@@ -26,6 +26,8 @@ extern "C" {
 #define KEY_USAGE_ENC   1   /* Encrypt key pair */
 #define KEY_USAGE_EXCH  2   /* Key exchange */
 
+#define SDFP_INVALID_KEY_INDEX  (-1)  /* No internal key index set */
+
 typedef struct EalProvCtx {
     void *libCtx;
     void *hDeviceHandle;  /* SDF device handle, opened once at provider init */

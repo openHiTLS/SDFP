@@ -6,6 +6,7 @@
 #include "crypt_eal_md.h"
 
 #include "provider.h"
+#include "sdfp_errno.h"
 #include "bsl_bytes.h"
 #include "crypt_utils.h"
 #include "rsa_local.h"
@@ -47,7 +48,7 @@ static int32_t SignInputCheck(const SDFP_RSA_Ctx *ctx, const uint8_t *input, uin
     if (ctx == NULL || input == NULL || out == NULL || outLen == NULL) {
         return CRYPT_NULL_INPUT;
     }
-    if (ctx->PrivateKey == NULL && ctx->KeyIndex == 0) {
+    if (ctx->privateKey == NULL && ctx->keyIndex == SDFP_INVALID_KEY_INDEX) {
         // Check whether the private key information exists.
         return CRYPT_RSA_NO_KEY_INFO;
     }
@@ -113,38 +114,38 @@ static int32_t CRYPT_RSA_SignData(SDFP_RSA_Ctx *ctx, const uint8_t *data, uint32
         goto EXIT;
     }
 
-    if (ctx->KeyIndex != 0) {
-        ret = SDF_DL_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex,
+    if (ctx->keyIndex >= 0) {
+        ret = SDF_DL_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex,
                 ctx->pass != NULL ? ctx->pass : (unsigned char *)DEFAULT_PASS,
                 ctx->pass != NULL ? ctx->passLen : DEFAULT_PASS_LEN);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            ret = SDFP_ERR_GET_PRIV_ACCESS;
             goto EXIT;
         }
-        ret = SDF_DL_InternalPrivateKeyOperation_RSA(ctx->hSessionHandle, ctx->KeyIndex,
+        ret = SDF_DL_InternalPrivateKeyOperation_RSA(ctx->hSessionHandle, ctx->keyIndex,
                 pad, padLen, sign, signLen);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            (void)SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
-            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            (void)SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex);
+            ret = SDFP_ERR_PRIV_KEY_OP;
             goto EXIT;
         }
-        ret = SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->KeyIndex);
+        ret = SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            ret = SDFP_ERR_RELEASE_PRIV_ACCESS;
             goto EXIT;
         }
     } else {
         RSArefPrivateKey sdfPrv = {0};
-        PrvKeyToSdf(ctx->PrivateKey, &sdfPrv);
+        PrvKeyToSdf(ctx->privateKey, &sdfPrv);
         ret = SDF_DL_ExternalPrivateKeyOperation_RSA(ctx->hSessionHandle, &sdfPrv,
                 pad, padLen, sign, signLen);
         (void)memset(&sdfPrv, 0, sizeof(sdfPrv));
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            ret = CRYPT_RSA_ERR_INVALID_PRVKEY;
+            ret = SDFP_ERR_PRIV_KEY_OP;
             goto EXIT;
         }
     }
@@ -213,7 +214,7 @@ static int32_t VerifyInputCheck(const SDFP_RSA_Ctx *ctx, const uint8_t *data, ui
     if (ctx == NULL || data == NULL || sign == NULL) {
         return CRYPT_NULL_INPUT;
     }
-    if (ctx->PublicKey == NULL && ctx->KeyIndex == 0) {
+    if (ctx->publicKey == NULL && ctx->keyIndex == SDFP_INVALID_KEY_INDEX) {
         // Check whether the private key information exists.
         return CRYPT_RSA_NO_KEY_INFO;
     }
@@ -243,22 +244,22 @@ static int32_t CRYPT_RSA_VerifyData(SDFP_RSA_Ctx *ctx, const uint8_t *data, uint
         return CRYPT_MEM_ALLOC_FAIL;
     }
 
-    if (ctx->KeyIndex != 0) {
-        ret = SDF_DL_InternalPublicKeyOperation_RSA(ctx->hSessionHandle, ctx->KeyIndex,
+    if (ctx->keyIndex >= 0) {
+        ret = SDF_DL_InternalPublicKeyOperation_RSA(ctx->hSessionHandle, ctx->keyIndex,
                 (unsigned char *)sign, signLen, pad, &padLen);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            ret = CRYPT_RSA_NOR_VERIFY_FAIL;
+            ret = SDFP_ERR_PUB_KEY_OP;
             goto EXIT;
         }
     } else {
         RSArefPublicKey sdfPub = {0};
-        PubKeyToSdf(ctx->PublicKey, &sdfPub);
+        PubKeyToSdf(ctx->publicKey, &sdfPub);
         ret = SDF_DL_ExternalPublicKeyOperation_RSA(ctx->hSessionHandle, &sdfPub,
                 (unsigned char *)sign, signLen, pad, &padLen);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            ret = CRYPT_RSA_NOR_VERIFY_FAIL;
+            ret = SDFP_ERR_PUB_KEY_OP;
             goto EXIT;
         }
     }
@@ -345,7 +346,7 @@ static int32_t RecoverInputCheck(const SDFP_RSA_Ctx *ctx, const uint8_t *input, 
     if (ctx == NULL || (input == NULL && inputLen != 0) || out == NULL || outLen == NULL) {
         return CRYPT_NULL_INPUT;
     }
-    if (ctx->PublicKey == NULL && ctx->KeyIndex == 0) {
+    if (ctx->publicKey == NULL && ctx->keyIndex == SDFP_INVALID_KEY_INDEX) {
         // Check whether the public key information exists.
         return CRYPT_RSA_NO_KEY_INFO;
     }
@@ -377,22 +378,22 @@ static int32_t CRYPT_RSA_Recover(SDFP_RSA_Ctx *ctx, const uint8_t *data, uint32_
         return CRYPT_MEM_ALLOC_FAIL;
     }
 
-    if (ctx->KeyIndex != 0) {
-        ret = SDF_DL_InternalPublicKeyOperation_RSA(ctx->hSessionHandle, ctx->KeyIndex,
+    if (ctx->keyIndex >= 0) {
+        ret = SDF_DL_InternalPublicKeyOperation_RSA(ctx->hSessionHandle, ctx->keyIndex,
                 (unsigned char *)data, dataLen, emMsg, &emLen);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            ret = CRYPT_RSA_NOR_VERIFY_FAIL;
+            ret = SDFP_ERR_PUB_KEY_OP;
             goto ERR;
         }
     } else {
         RSArefPublicKey sdfPub = {0};
-        PubKeyToSdf(ctx->PublicKey, &sdfPub);
+        PubKeyToSdf(ctx->publicKey, &sdfPub);
         ret = SDF_DL_ExternalPublicKeyOperation_RSA(ctx->hSessionHandle, &sdfPub,
                 (unsigned char *)data, dataLen, emMsg, &emLen);
         if (ret != SDR_OK) {
             BSL_ERR_PUSH_ERROR(ret);
-            ret = CRYPT_RSA_NOR_VERIFY_FAIL;
+            ret = SDFP_ERR_PUB_KEY_OP;
             goto ERR;
         }
     }

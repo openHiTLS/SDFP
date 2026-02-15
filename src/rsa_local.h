@@ -78,10 +78,10 @@ typedef struct {
     uint8_t *e;
     uint32_t eLen;
 
-    uint32_t KeyIndex;
+    int32_t keyIndex;
     uint32_t keyUsage;     /* KEY_USAGE_SIGN (default) or KEY_USAGE_ENC */
-    RsaPubKey *PublicKey;
-    RsaPrvKey *PrivateKey;
+    RsaPubKey *publicKey;
+    RsaPrvKey *privateKey;
 
     void *hDeviceHandle;
     void *hSessionHandle;
