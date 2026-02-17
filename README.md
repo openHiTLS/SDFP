@@ -1,18 +1,116 @@
-# sdf_provider
+# SDFProv (sdf_provider)
 
-SDF Provider
+基于 openHiTLS Provider 接口的 SDF 适配实现。  
+当前仓库输出的 Provider 名称为 `SDFProv`（对应 `provider=SDFProv`）。
 
-构建与测试
+## 能力范围
 
+根据 `src/provider.c` 当前实现，已注册能力如下：
 
-1.准备构建目录
+- SM2: 密钥管理（KeyMgmt）、签名/验签（Sign）、非对称加解密（AsymCipher）、密钥交换（KeyExch）
+- RSA: 密钥管理（KeyMgmt）、签名/验签（Sign）、非对称加解密（AsymCipher）
 
-cd sdf_provider && mkdir -p ./build && cd ./build
+支持两类密钥使用方式：
 
-2.生成构建脚本(参数依次是: SDF头文件路径, SDF库文件路径, SDF库名, hitls安装路径)
+- 内部密钥索引（key index，对应 SDF 设备中的内部密钥）
+- 外部明文密钥（通过参数设置公私钥）
 
-cmake .. -DSDF_INCLUDE_DIR=/SDF/include -DSDF_LIB_DIR=/SDF/lib -DSDF_NAME=SDF -DHITLS_DIR=/root/hitls
+## 目录结构
 
-3.执行构建和测试
+- `src/`: Provider 源码
+- `demo/`: 示例程序（`sm2_sign`、`sm2_encrypt`、`rsa_sign`、`rsa_encrypt`）
+- `CMakeLists.txt`: 构建脚本
 
-make && make test
+## 依赖
+
+- CMake `>= 3.10`
+- openHiTLS 头文件与静态库（`libhitls_bsl.a`、`libhitls_crypto.a`）
+- SDF SDK 头文件（需提供 `sdf.h`）
+- Linux `dlopen` 运行时（链接 `dl`）
+
+## 构建参数
+
+`CMakeLists.txt` 目前要求以下参数：
+
+- `SDF_INCLUDE_DIR`: SDF 头文件目录
+- `SDF_LIB_DIR`: SDF 库目录（当前仅作配置检查）
+- `SDF_NAME`: SDF 库名（当前仅作配置检查）
+- `HITLS_DIR`: openHiTLS 安装目录（内部使用 `include`、`lib`）
+- `BUILD_DEMOS`: 是否构建 demo，默认 `ON`
+
+## 构建
+
+```bash
+mkdir -p build
+cd build
+cmake .. \
+  -DSDF_INCLUDE_DIR=/path/to/sdf/include \
+  -DSDF_LIB_DIR=/path/to/sdf/lib \
+  -DSDF_NAME=SDF \
+  -DHITLS_DIR=/path/to/hitls \
+  -DBUILD_DEMOS=ON
+make -j
+```
+
+## 测试与示例运行
+
+构建完成后可在 `build/` 目录执行：
+
+```bash
+ctest --output-on-failure
+```
+
+或手动运行：
+
+```bash
+export SDF_LIB_PATH=/path/to/libsdf.so
+# export SDF_KEY_PASS=12345678  # 可选，不设置时使用默认口令
+./sm2_sign
+./sm2_encrypt
+./rsa_sign
+./rsa_encrypt
+```
+
+预期成功输出：
+
+- `sm2 sign/verify success`
+- `sm2 encrypt/decrypt success`
+- `rsa sign/verify success`
+- `rsa encrypt/decrypt success`
+
+## 运行前提与注意事项
+
+- demo 中使用了固定内部密钥索引：SM2 使用 `keyindex = 10`，RSA 使用 `keyindex = 11`。运行前需确保设备内对应索引密钥已存在。
+
+- demo 在 `Provider_Init` 中通过环境变量传 Provider 参数：`SDF_LIB_PATH`（必填，SDF 动态库路径）和 `SDF_KEY_PASS`（可选，内部密钥访问口令）。
+
+- demo 里通过 `CRYPT_EAL_ProviderSetLoadPath(NULL, "./")` 从当前目录加载 Provider，因此应在 `build/` 目录运行，保证能找到 `libSDFProv.so`。
+
+- 源码 `src/provider.c` 中，`CRYPT_EAL_ProviderInit` 要求从 Provider 参数中传入 `CRYPT_CTRL_LIB_PATH`（SDF 动态库路径，ID=102）；未传会返回 `SDFP_ERR_NULL_INPUT`。
+
+## Provider 参数（当前实现）
+
+定义见 `src/provider.h`：
+
+- `CRYPT_CTRL_PASS` (100): SDF 密钥口令
+- `CRYPT_CTRL_KEY_INDEX` (101): 内部密钥索引
+- `CRYPT_CTRL_LIB_PATH` (102): SDF 动态库路径（Provider 初始化必需）
+- `CRYPT_CTRL_KEY_USAGE` (103): 密钥用途
+- `CRYPT_CTRL_GET_KEY_INDEX` (104): 获取密钥索引
+- `CRYPT_CTRL_GET_KEY_USAGE` (105): 获取密钥用途
+- `CRYPT_CTRL_KEY_PASS` (106): 设置私钥口令
+- `CRYPT_CTRL_SET_SM2_SERVER` (107): SM2 密钥交换角色
+- `CRYPT_CTRL_EXCH_SET_TMP_PUBKEY` (108): 设置临时公钥
+- `CRYPT_CTRL_EXCH_GET_TMP_PUBKEY` (109): 获取临时公钥
+
+未设置 `CRYPT_CTRL_PASS` 时，内部密钥访问会回退到默认口令 `12345678`（见 `src/provider.h` 中 `DEFAULT_PASS`）。
+
+密钥用途枚举：
+
+- `KEY_USAGE_SIGN = 0`
+- `KEY_USAGE_ENC = 1`
+- `KEY_USAGE_EXCH = 2`
+
+## License
+
+见 `LICENSE`。
