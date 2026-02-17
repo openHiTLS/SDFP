@@ -92,6 +92,7 @@ if(BUILD_DEMOS)
     foreach(demo_program ${DEMO_PROGRAMS})
         add_executable(${demo_program} ${PROVIDER_DEMO_DIR}/${demo_program}.c)
         target_include_directories(${demo_program} PRIVATE
+            ${PROVIDER_SRC_DIR}
             ${HITLS_INCLUDE_DIR}/hitls/bsl
             ${HITLS_INCLUDE_DIR}/hitls/crypto
         )

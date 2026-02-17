@@ -1,15 +1,35 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "bsl_params.h"
 #include "crypt_errno.h"
 #include "crypt_eal_rand.h"
 #include "crypt_eal_pkey.h"
 #include "crypt_eal_provider.h"
+#include "provider.h"
 
 static int Provider_Init(void)
 {
     CRYPT_EAL_ProvMgrCtx *mgrCtx = NULL;
+    const char *sdfLibPath = getenv("SDF_LIB_PATH");
+    const char *sdfPass = getenv("SDF_KEY_PASS");
+    BSL_Param params[] = {{0}, {0}, BSL_PARAM_END};
+    uint32_t index = 0;
     int32_t ret = -1;
+
+    if (sdfLibPath == NULL || sdfLibPath[0] == '\0') {
+        printf("SDF_LIB_PATH is empty, please export SDF_LIB_PATH=/path/to/libsdf.so\n");
+        goto err;
+    }
+
+    (void)BSL_PARAM_InitValue(&params[index], CRYPT_CTRL_LIB_PATH, BSL_PARAM_TYPE_OCTETS,
+        (void *)sdfLibPath, (uint32_t)strlen(sdfLibPath));
+    index++;
+    if (sdfPass != NULL && sdfPass[0] != '\0') {
+        (void)BSL_PARAM_InitValue(&params[index], CRYPT_CTRL_PASS, BSL_PARAM_TYPE_OCTETS,
+            (void *)sdfPass, (uint32_t)strlen(sdfPass));
+    }
     
     ret = CRYPT_EAL_ProviderSetLoadPath(NULL, "./");
     if (ret != CRYPT_SUCCESS) {
@@ -17,7 +37,7 @@ static int Provider_Init(void)
         goto err;
     }
 
-    ret = CRYPT_EAL_ProviderLoad(NULL, BSL_SAL_LIB_FMT_LIBSO, "SDFProv", NULL, &mgrCtx);
+    ret = CRYPT_EAL_ProviderLoad(NULL, BSL_SAL_LIB_FMT_LIBSO, "SDFProv", params, &mgrCtx);
     if (ret != CRYPT_SUCCESS) {
         printf("CRYPT_EAL_ProviderLoad error, ret = %08x\n", ret);
         goto err;
