@@ -62,6 +62,9 @@ add_library(${PROJECT_NAME} SHARED
     ${PROVIDER_SRC_DIR}/rsa_padding.c
     ${PROVIDER_SRC_DIR}/rsa_sign.c
     ${PROVIDER_SRC_DIR}/rsa_pkeycipher.c
+    ${PROVIDER_SRC_DIR}/sm3_md.c
+    ${PROVIDER_SRC_DIR}/sm4_cipher.c
+    ${PROVIDER_SRC_DIR}/sm4_gcm.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -87,6 +90,10 @@ if(BUILD_DEMOS)
         sm2_encrypt
         rsa_sign
         rsa_encrypt
+        sm3_hash
+        sm4_ecb
+        sm4_cbc
+        sm4_gcm
     )
 
     foreach(demo_program ${DEMO_PROGRAMS})

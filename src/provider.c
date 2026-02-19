@@ -35,6 +35,18 @@ const CRYPT_EAL_AlgInfo g_EalKeyExch[] = {
     CRYPT_EAL_ALGINFO_END
 };
 
+const CRYPT_EAL_AlgInfo g_EalMds[] = {
+    {CRYPT_MD_SM3, g_EalMdSm3, CRYPT_EAL_ATTR},
+    CRYPT_EAL_ALGINFO_END
+};
+
+const CRYPT_EAL_AlgInfo g_EalSymCiphers[] = {
+    {CRYPT_CIPHER_SM4_ECB, g_EalCipherSm4,    CRYPT_EAL_ATTR},
+    {CRYPT_CIPHER_SM4_CBC, g_EalCipherSm4,    CRYPT_EAL_ATTR},
+    {CRYPT_CIPHER_SM4_GCM, g_EalCipherSm4Gcm, CRYPT_EAL_ATTR},
+    CRYPT_EAL_ALGINFO_END
+};
+
 static int32_t CRYPT_EAL_ProvQuery(void *provCtx, int32_t operaId, const CRYPT_EAL_AlgInfo **algInfos)
 {
     (void)provCtx;
@@ -51,6 +63,12 @@ static int32_t CRYPT_EAL_ProvQuery(void *provCtx, int32_t operaId, const CRYPT_E
             break;
         case CRYPT_EAL_OPERAID_KEYEXCH:
             *algInfos = g_EalKeyExch;
+            break;
+        case CRYPT_EAL_OPERAID_HASH:
+            *algInfos = g_EalMds;
+            break;
+        case CRYPT_EAL_OPERAID_SYMMCIPHER:
+            *algInfos = g_EalSymCiphers;
             break;
         default:
             ret = CRYPT_NOT_SUPPORT;

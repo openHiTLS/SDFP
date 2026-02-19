@@ -14,6 +14,10 @@ extern const CRYPT_EAL_Func g_EalKeyMgmtRsa[];
 extern const CRYPT_EAL_Func g_EalSignRsa[];
 extern const CRYPT_EAL_Func g_EalAsymCipherRsa[];
 
+extern const CRYPT_EAL_Func g_EalMdSm3[];
+extern const CRYPT_EAL_Func g_EalCipherSm4[];
+extern const CRYPT_EAL_Func g_EalCipherSm4Gcm[];
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus

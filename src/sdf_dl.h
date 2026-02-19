@@ -112,6 +112,45 @@ int SDF_DL_GenerateAgreementDataAndKeyWithECC(void *hSessionHandle, unsigned int
 /* Key destruction */
 int SDF_DL_DestroyKey(void *hSessionHandle, void *hKeyHandle);
 
+/* Symmetric key import and cipher (streaming) */
+int SDF_DL_ImportKey(void *hSessionHandle, unsigned char *pucKey, unsigned int uiKeyLength,
+    void **phKeyHandle);
+int SDF_DL_EncryptInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucIV, unsigned int uiIVLength);
+int SDF_DL_EncryptUpdate(void *hSessionHandle, unsigned char *pucData, unsigned int uiDataLength,
+    unsigned char *pucEncData, unsigned int *puiEncDataLength);
+int SDF_DL_EncryptFinal(void *hSessionHandle, unsigned char *pucLastEncData,
+    unsigned int *puiLastEncDataLength);
+int SDF_DL_DecryptInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucIV, unsigned int uiIVLength);
+int SDF_DL_DecryptUpdate(void *hSessionHandle, unsigned char *pucEncData,
+    unsigned int uiEncDataLength, unsigned char *pucData, unsigned int *puiDataLength);
+int SDF_DL_DecryptFinal(void *hSessionHandle, unsigned char *pucLastData,
+    unsigned int *puiLastDataLength);
+int SDF_DL_GenerateKeyWithKEK(void *hSessionHandle, unsigned int uiKeyBits, unsigned int uiAlgID,
+    unsigned int uiKEKIndex, unsigned char *pucKey, unsigned int *puiKeyLength, void **phKeyHandle);
+int SDF_DL_ImportKeyWithKEK(void *hSessionHandle, unsigned int uiAlgID, unsigned int uiKEKIndex,
+    unsigned char *pucKey, unsigned int uiKeyLength, void **phKeyHandle);
+
+/* SM4-GCM: Authenticated Encryption */
+int SDF_DL_AuthEncInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucStartVar, unsigned int uiStartVarLen,
+    unsigned char *pucAad, unsigned int uiAadLen, unsigned int uiDataLen);
+int SDF_DL_AuthEncUpdate(void *hSessionHandle, unsigned char *pucData, unsigned int uiDataLen,
+    unsigned char *pucEncData, unsigned int *puiEncDataLen);
+int SDF_DL_AuthEncFinal(void *hSessionHandle,
+    unsigned char *pucLastEncData, unsigned int *puiLastEncDataLen,
+    unsigned char *pucAuthData, unsigned int *puiAuthDataLen);
+
+/* SM4-GCM: Authenticated Decryption */
+int SDF_DL_AuthDecInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucStartVar, unsigned int uiStartVarLen,
+    unsigned char *pucAad, unsigned int uiAadLen,
+    unsigned char *pucAuthData, unsigned int uiAuthDataLen, unsigned int uiDataLen);
+int SDF_DL_AuthDecUpdate(void *hSessionHandle, unsigned char *pucEncData, unsigned int uiEncDataLen,
+    unsigned char *pucData, unsigned int *puiDataLen);
+int SDF_DL_AuthDecFinal(void *hSessionHandle, unsigned char *pucLastData, unsigned int *puiLastDataLen);
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus
