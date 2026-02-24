@@ -21,16 +21,11 @@
 #define SGD_SM4_GCM          0x00002014U
 #endif
 
-typedef enum {
-    GCM_KEY_SRC_RAW = 0,   /* Key provided as raw bytes via InitCtx */
-    GCM_KEY_SRC_KEK = 1,   /* Key generated/imported via KEK */
-} GCM_KeySource;
-
 typedef struct {
     void         *hDeviceHandle;
     void         *hSessionHandle;
     void         *hKeyHandle;
-    GCM_KeySource keySource;
+    SM4_KeySource keySource;
     uint32_t      kekIndex;
 
     /* IV/Nonce - buffered in InitCtx, passed to SDF_AuthEncInit/DecInit */
@@ -43,7 +38,7 @@ typedef struct {
 
     /* Tag:
      *   Encryption: filled by GCM_Final from SDF_AuthEncFinal, read via GET_TAG
-     *   Decryption: set via CRYPT_CTRL_SM4_SET_TAG before InitCtx, passed to SDF_AuthDecInit */
+     *   Decryption: set via CRYPT_CTRL_SET_TAG before InitCtx, passed to SDF_AuthDecInit */
     uint8_t       tag[SM4_GCM_TAG_MAX];
     uint32_t      tagLen;   /* defaults to SM4_GCM_TAG_MAX */
 
@@ -90,7 +85,7 @@ static void *GCM_NewCtx(void *prov, int32_t algId)
     ctx->hDeviceHandle = provCtx->hDeviceHandle;
     ctx->tagLen  = SM4_GCM_TAG_MAX;
     ctx->kekIndex = 0;
-    ctx->keySource = GCM_KEY_SRC_RAW;
+    ctx->keySource = KEY_SRC_RAW;
 
     int ret = SDF_DL_OpenSession(ctx->hDeviceHandle, &ctx->hSessionHandle);
     if (ret != SDR_OK) {
@@ -116,7 +111,7 @@ static int32_t GCM_InitCtx(void *c, const uint8_t *key, uint32_t keyLen,
     }
 
     /* Key validation */
-    if (ctx->keySource == GCM_KEY_SRC_RAW) {
+    if (ctx->keySource == KEY_SRC_RAW) {
         if (key == NULL || keyLen != SM4_GCM_KEY_SIZE) {
             return CRYPT_NULL_INPUT;
         }
@@ -127,7 +122,7 @@ static int32_t GCM_InitCtx(void *c, const uint8_t *key, uint32_t keyLen,
         }
     }
 
-    /* Decryption: tag must have been set beforehand via CRYPT_CTRL_SM4_SET_TAG */
+    /* Decryption: tag must have been set beforehand via CRYPT_CTRL_SET_TAG */
     if (!enc && ctx->tagLen == 0) {
         return CRYPT_INVALID_ARG;
     }
@@ -139,7 +134,7 @@ static int32_t GCM_InitCtx(void *c, const uint8_t *key, uint32_t keyLen,
     }
 
     int ret = SDR_OK;
-    if (ctx->keySource == GCM_KEY_SRC_RAW) {
+    if (ctx->keySource == KEY_SRC_RAW) {
         ret = SDF_DL_ImportKey(ctx->hSessionHandle, (unsigned char *)key, keyLen, &ctx->hKeyHandle);
     } else if (key != NULL && keyLen > 0) {
         /* Wrapped key blob provided - import via KEK */
@@ -278,13 +273,15 @@ static int32_t GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLen)
             ctx->aadLen = valLen;
             return CRYPT_SUCCESS;
 
-        case CRYPT_CTRL_GET_TAG:
-            /* Must be called after encryption Final */
-            if (val == NULL || valLen < ctx->tagLen) {
+        case CRYPT_CTRL_GET_TAG: {
+            /* Must be called after encryption Final; valLen may be < tagLen to get a truncated tag */
+            if (val == NULL || valLen == 0 || valLen > SM4_GCM_TAG_MAX) {
                 return CRYPT_INVALID_ARG;
             }
-            memcpy(val, ctx->tag, ctx->tagLen);
+            uint32_t copyLen = (valLen < ctx->tagLen) ? valLen : ctx->tagLen;
+            memcpy(val, ctx->tag, copyLen);
             return CRYPT_SUCCESS;
+        }
 
         case CRYPT_CTRL_SET_TAGLEN:
             if (val == NULL || valLen != sizeof(uint32_t)) {
@@ -313,11 +310,11 @@ static int32_t GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLen)
                 return CRYPT_INVALID_ARG;
             }
             ctx->kekIndex  = *(uint32_t *)val;
-            ctx->keySource = GCM_KEY_SRC_KEK;
+            ctx->keySource = KEY_SRC_KEK;
             return CRYPT_SUCCESS;
 
         case CRYPT_CTRL_GEN_DEK_WITH_KEK: {
-            if (ctx->keySource != GCM_KEY_SRC_KEK) {
+            if (ctx->keySource != KEY_SRC_KEK) {
                 return CRYPT_INVALID_ARG;
             }
             if (ctx->hKeyHandle != NULL && ctx->hSessionHandle != NULL) {

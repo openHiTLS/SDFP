@@ -13,11 +13,6 @@
 #define SM4_BLOCK_SIZE 16
 #define SM4_KEY_SIZE   16
 
-typedef enum {
-    KEY_SRC_RAW = 0,
-    KEY_SRC_KEK = 1,
-} SM4_KeySource;
-
 typedef struct {
     void *hDeviceHandle;
     void *hSessionHandle;

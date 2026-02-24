@@ -53,7 +53,7 @@ int main(void)
         {CRYPT_CTRL_LIB_PATH, BSL_PARAM_TYPE_OCTETS, (void *)libPath, strlen(libPath), 0},
         BSL_PARAM_END
     };
-    int ret = CRYPT_EAL_ProviderLoad(libCtx, BSL_SAL_LIB_FMT_SO, "SDFProv", provParams, NULL);
+    int ret = CRYPT_EAL_ProviderLoad(libCtx, BSL_SAL_LIB_FMT_LIBSO, "SDFProv", provParams, NULL);
     if (ret != 0) {
         fprintf(stderr, "ProviderLoad failed: 0x%x\n", ret);
         CRYPT_EAL_LibCtxFree(libCtx);

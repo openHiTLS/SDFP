@@ -1,5 +1,4 @@
 #include <stdio.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -128,12 +127,12 @@ static int test_kek_handle(uint32_t kekIndex)
         printf("[kek-handle] CipherNewCtx failed\n");
         return -1;
     }
-    if (CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SM4_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
+    if (CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
         printf("[kek-handle] SET_KEK_ID failed\n");
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
-    int32_t ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SM4_GEN_DEK_WITH_KEK, wrapped, wrappedLen);
+    int32_t ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_GEN_DEK_WITH_KEK, wrapped, wrappedLen);
     if (ret != CRYPT_SUCCESS) {
         printf("[kek-handle] GEN_DEK_WITH_KEK failed, ret=%08x\n", ret);
         CRYPT_EAL_CipherFreeCtx(ctx);
@@ -194,12 +193,12 @@ static int test_kek_import(uint32_t kekIndex)
         printf("[kek-import] gen CipherNewCtx failed\n");
         return -1;
     }
-    if (CRYPT_EAL_CipherCtrl(gen, CRYPT_CTRL_SM4_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
+    if (CRYPT_EAL_CipherCtrl(gen, CRYPT_CTRL_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
         printf("[kek-import] SET_KEK_ID failed\n");
         CRYPT_EAL_CipherFreeCtx(gen);
         return -1;
     }
-    int32_t ret = CRYPT_EAL_CipherCtrl(gen, CRYPT_CTRL_SM4_GEN_DEK_WITH_KEK, wrapped, wrappedLen);
+    int32_t ret = CRYPT_EAL_CipherCtrl(gen, CRYPT_CTRL_GEN_DEK_WITH_KEK, wrapped, wrappedLen);
     CRYPT_EAL_CipherFreeCtx(gen);
     if (ret != CRYPT_SUCCESS) {
         printf("[kek-import] GEN_DEK_WITH_KEK failed, ret=%08x\n", ret);
@@ -212,7 +211,7 @@ static int test_kek_import(uint32_t kekIndex)
         printf("[kek-import] enc CipherNewCtx failed\n");
         return -1;
     }
-    if (CRYPT_EAL_CipherCtrl(enc, CRYPT_CTRL_SM4_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
+    if (CRYPT_EAL_CipherCtrl(enc, CRYPT_CTRL_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
         printf("[kek-import] enc SET_KEK_ID failed\n");
         CRYPT_EAL_CipherFreeCtx(enc);
         return -1;
@@ -239,7 +238,7 @@ static int test_kek_import(uint32_t kekIndex)
         printf("[kek-import] dec CipherNewCtx failed\n");
         return -1;
     }
-    if (CRYPT_EAL_CipherCtrl(dec, CRYPT_CTRL_SM4_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
+    if (CRYPT_EAL_CipherCtrl(dec, CRYPT_CTRL_SET_KEK_ID, &kekIndex, sizeof(kekIndex)) != CRYPT_SUCCESS) {
         printf("[kek-import] dec SET_KEK_ID failed\n");
         CRYPT_EAL_CipherFreeCtx(dec);
         return -1;

@@ -28,6 +28,11 @@ extern "C" {
 #define CRYPT_CTRL_SET_TAG             112  /* AEAD decrypt: set expected tag (uint8_t*, tagLen) before InitCtx */
 #define CRYPT_CTRL_REINIT_STATUS       113  /* Reinit cipher with new IV, retaining existing key */
 
+typedef enum {
+    KEY_SRC_RAW = 0,
+    KEY_SRC_KEK = 1,
+} SM4_KeySource;
+
 #define KEY_USAGE_SIGN  0   /* Default: sign key pair */
 #define KEY_USAGE_ENC   1   /* Encrypt key pair */
 #define KEY_USAGE_EXCH  2   /* Key exchange */
