@@ -56,6 +56,25 @@ typedef int (*fn_GenerateAgreementDataAndKeyWithECC)(void *, unsigned int, unsig
     unsigned char *, unsigned int, unsigned char *, unsigned int,
     ECCrefPublicKey *, ECCrefPublicKey *, ECCrefPublicKey *, ECCrefPublicKey *, void **);
 typedef int (*fn_DestroyKey)(void *, void *);
+typedef int (*fn_ImportKey)(void *, unsigned char *, unsigned int, void **);
+typedef int (*fn_EncryptInit)(void *, void *, unsigned int, unsigned char *, unsigned int);
+typedef int (*fn_EncryptUpdate)(void *, unsigned char *, unsigned int, unsigned char *, unsigned int *);
+typedef int (*fn_EncryptFinal)(void *, unsigned char *, unsigned int *);
+typedef int (*fn_DecryptInit)(void *, void *, unsigned int, unsigned char *, unsigned int);
+typedef int (*fn_DecryptUpdate)(void *, unsigned char *, unsigned int, unsigned char *, unsigned int *);
+typedef int (*fn_DecryptFinal)(void *, unsigned char *, unsigned int *);
+typedef int (*fn_AuthEncInit)(void *, void *, unsigned int, unsigned char *, unsigned int,
+    unsigned char *, unsigned int, unsigned int);
+typedef int (*fn_AuthEncUpdate)(void *, unsigned char *, unsigned int, unsigned char *, unsigned int *);
+typedef int (*fn_AuthEncFinal)(void *, unsigned char *, unsigned int *, unsigned char *, unsigned int *);
+typedef int (*fn_AuthDecInit)(void *, void *, unsigned int, unsigned char *, unsigned int,
+    unsigned char *, unsigned int, unsigned char *, unsigned int, unsigned int);
+typedef int (*fn_AuthDecUpdate)(void *, unsigned char *, unsigned int, unsigned char *, unsigned int *);
+typedef int (*fn_AuthDecFinal)(void *, unsigned char *, unsigned int *);
+typedef int (*fn_GenerateKeyWithKEK)(void *, unsigned int, unsigned int, unsigned int,
+    unsigned char *, unsigned int *, void **);
+typedef int (*fn_ImportKeyWithKEK)(void *, unsigned int, unsigned int,
+    unsigned char *, unsigned int, void **);
 
 /* Internal function pointer table */
 static struct {
@@ -91,6 +110,21 @@ static struct {
     fn_GenerateKeyWithECC               genKeyWithEcc;
     fn_GenerateAgreementDataAndKeyWithECC genAgreementDataAndKeyEcc;
     fn_DestroyKey                       destroyKey;
+    fn_ImportKey                        importKey;
+    fn_EncryptInit                      encryptInit;
+    fn_EncryptUpdate                    encryptUpdate;
+    fn_EncryptFinal                     encryptFinal;
+    fn_DecryptInit                      decryptInit;
+    fn_DecryptUpdate                    decryptUpdate;
+    fn_DecryptFinal                     decryptFinal;
+    fn_GenerateKeyWithKEK               genKeyWithKek;
+    fn_ImportKeyWithKEK                 importKeyWithKek;
+    fn_AuthEncInit                      authEncInit;
+    fn_AuthEncUpdate                    authEncUpdate;
+    fn_AuthEncFinal                     authEncFinal;
+    fn_AuthDecInit                      authDecInit;
+    fn_AuthDecUpdate                    authDecUpdate;
+    fn_AuthDecFinal                     authDecFinal;
 } g_sdfFunc = {0};
 
 static void *g_sdfLibHandle = NULL;
@@ -158,6 +192,21 @@ int32_t SDF_DL_Load(const char *libPath)
     LOAD_SYM(genKeyWithEcc,           SDF_GenerateKeyWithECC);
     LOAD_SYM(genAgreementDataAndKeyEcc, SDF_GenerateAgreementDataAndKeyWithECC);
     LOAD_SYM(destroyKey,              SDF_DestroyKey);
+    LOAD_SYM(importKey,               SDF_ImportKey);
+    LOAD_SYM(encryptInit,             SDF_EncryptInit);
+    LOAD_SYM(encryptUpdate,           SDF_EncryptUpdate);
+    LOAD_SYM(encryptFinal,            SDF_EncryptFinal);
+    LOAD_SYM(decryptInit,             SDF_DecryptInit);
+    LOAD_SYM(decryptUpdate,           SDF_DecryptUpdate);
+    LOAD_SYM(decryptFinal,            SDF_DecryptFinal);
+    LOAD_SYM(genKeyWithKek,           SDF_GenerateKeyWithKEK);
+    LOAD_SYM(importKeyWithKek,        SDF_ImportKeyWithKEK);
+    LOAD_SYM(authEncInit,             SDF_AuthEncInit);
+    LOAD_SYM(authEncUpdate,           SDF_AuthEncUpdate);
+    LOAD_SYM(authEncFinal,            SDF_AuthEncFinal);
+    LOAD_SYM(authDecInit,             SDF_AuthDecInit);
+    LOAD_SYM(authDecUpdate,           SDF_AuthDecUpdate);
+    LOAD_SYM(authDecFinal,            SDF_AuthDecFinal);
 
     return SDFP_SUCCESS;
 }
@@ -417,4 +466,118 @@ int SDF_DL_DestroyKey(void *hSessionHandle, void *hKeyHandle)
 {
     if (g_sdfFunc.destroyKey == NULL) { return SDF_DL_ERR_NOT_LOADED; }
     return g_sdfFunc.destroyKey(hSessionHandle, hKeyHandle);
+}
+
+int SDF_DL_ImportKey(void *hSessionHandle, unsigned char *pucKey, unsigned int uiKeyLength,
+    void **phKeyHandle)
+{
+    if (g_sdfFunc.importKey == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.importKey(hSessionHandle, pucKey, uiKeyLength, phKeyHandle);
+}
+
+int SDF_DL_EncryptInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucIV, unsigned int uiIVLength)
+{
+    if (g_sdfFunc.encryptInit == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.encryptInit(hSessionHandle, hKeyHandle, uiAlgID, pucIV, uiIVLength);
+}
+
+int SDF_DL_EncryptUpdate(void *hSessionHandle, unsigned char *pucData, unsigned int uiDataLength,
+    unsigned char *pucEncData, unsigned int *puiEncDataLength)
+{
+    if (g_sdfFunc.encryptUpdate == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.encryptUpdate(hSessionHandle, pucData, uiDataLength, pucEncData, puiEncDataLength);
+}
+
+int SDF_DL_EncryptFinal(void *hSessionHandle, unsigned char *pucLastEncData,
+    unsigned int *puiLastEncDataLength)
+{
+    if (g_sdfFunc.encryptFinal == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.encryptFinal(hSessionHandle, pucLastEncData, puiLastEncDataLength);
+}
+
+int SDF_DL_DecryptInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucIV, unsigned int uiIVLength)
+{
+    if (g_sdfFunc.decryptInit == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.decryptInit(hSessionHandle, hKeyHandle, uiAlgID, pucIV, uiIVLength);
+}
+
+int SDF_DL_DecryptUpdate(void *hSessionHandle, unsigned char *pucEncData,
+    unsigned int uiEncDataLength, unsigned char *pucData, unsigned int *puiDataLength)
+{
+    if (g_sdfFunc.decryptUpdate == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.decryptUpdate(hSessionHandle, pucEncData, uiEncDataLength, pucData, puiDataLength);
+}
+
+int SDF_DL_DecryptFinal(void *hSessionHandle, unsigned char *pucLastData,
+    unsigned int *puiLastDataLength)
+{
+    if (g_sdfFunc.decryptFinal == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.decryptFinal(hSessionHandle, pucLastData, puiLastDataLength);
+}
+
+int SDF_DL_GenerateKeyWithKEK(void *hSessionHandle, unsigned int uiKeyBits, unsigned int uiAlgID,
+    unsigned int uiKEKIndex, unsigned char *pucKey, unsigned int *puiKeyLength, void **phKeyHandle)
+{
+    if (g_sdfFunc.genKeyWithKek == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.genKeyWithKek(hSessionHandle, uiKeyBits, uiAlgID, uiKEKIndex,
+        pucKey, puiKeyLength, phKeyHandle);
+}
+
+int SDF_DL_ImportKeyWithKEK(void *hSessionHandle, unsigned int uiAlgID, unsigned int uiKEKIndex,
+    unsigned char *pucKey, unsigned int uiKeyLength, void **phKeyHandle)
+{
+    if (g_sdfFunc.importKeyWithKek == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.importKeyWithKek(hSessionHandle, uiAlgID, uiKEKIndex, pucKey, uiKeyLength,
+        phKeyHandle);
+}
+
+int SDF_DL_AuthEncInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucStartVar, unsigned int uiStartVarLen,
+    unsigned char *pucAad, unsigned int uiAadLen, unsigned int uiDataLen)
+{
+    if (g_sdfFunc.authEncInit == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.authEncInit(hSessionHandle, hKeyHandle, uiAlgID,
+        pucStartVar, uiStartVarLen, pucAad, uiAadLen, uiDataLen);
+}
+
+int SDF_DL_AuthEncUpdate(void *hSessionHandle, unsigned char *pucData, unsigned int uiDataLen,
+    unsigned char *pucEncData, unsigned int *puiEncDataLen)
+{
+    if (g_sdfFunc.authEncUpdate == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.authEncUpdate(hSessionHandle, pucData, uiDataLen, pucEncData, puiEncDataLen);
+}
+
+int SDF_DL_AuthEncFinal(void *hSessionHandle,
+    unsigned char *pucLastEncData, unsigned int *puiLastEncDataLen,
+    unsigned char *pucAuthData, unsigned int *puiAuthDataLen)
+{
+    if (g_sdfFunc.authEncFinal == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.authEncFinal(hSessionHandle, pucLastEncData, puiLastEncDataLen,
+        pucAuthData, puiAuthDataLen);
+}
+
+int SDF_DL_AuthDecInit(void *hSessionHandle, void *hKeyHandle, unsigned int uiAlgID,
+    unsigned char *pucStartVar, unsigned int uiStartVarLen,
+    unsigned char *pucAad, unsigned int uiAadLen,
+    unsigned char *pucAuthData, unsigned int uiAuthDataLen, unsigned int uiDataLen)
+{
+    if (g_sdfFunc.authDecInit == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.authDecInit(hSessionHandle, hKeyHandle, uiAlgID,
+        pucStartVar, uiStartVarLen, pucAad, uiAadLen,
+        pucAuthData, uiAuthDataLen, uiDataLen);
+}
+
+int SDF_DL_AuthDecUpdate(void *hSessionHandle, unsigned char *pucEncData, unsigned int uiEncDataLen,
+    unsigned char *pucData, unsigned int *puiDataLen)
+{
+    if (g_sdfFunc.authDecUpdate == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.authDecUpdate(hSessionHandle, pucEncData, uiEncDataLen, pucData, puiDataLen);
+}
+
+int SDF_DL_AuthDecFinal(void *hSessionHandle, unsigned char *pucLastData, unsigned int *puiLastDataLen)
+{
+    if (g_sdfFunc.authDecFinal == NULL) { return SDF_DL_ERR_NOT_LOADED; }
+    return g_sdfFunc.authDecFinal(hSessionHandle, pucLastData, puiLastDataLen);
 }
