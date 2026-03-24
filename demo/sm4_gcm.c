@@ -1,182 +1,312 @@
 /*
- * SM4-GCM demo: encrypt then decrypt a test message using SDF AuthEnc interface.
+ * SM4-GCM cross-validation: provider <-> buildin.
  *
- * Usage:
- *   export SDF_LIB_PATH=/path/to/libsdf.so
- *   ./sm4_gcm
+ * Correct AEAD flow:
+ *   Encrypt (buildin):  CipherInit -> SET_AAD -> Update -> GET_TAG
+ *   Encrypt (provider): CipherInit -> SET_AAD -> Update -> Final -> GET_TAG
+ *   Decrypt: CipherInit -> SET_AAD -> SET_TAG -> Update -> Final
  */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
-#include <stdlib.h>
 
 #include "crypt_eal_implprovider.h"
+#include "crypt_eal_provider.h"
 #include "crypt_eal_cipher.h"
-#include "crypt_algid.h"
-#include "bsl_err.h"
-#include "bsl_sal.h"
-#include "bsl_params.h"
+#include "crypt_errno.h"
 
-#include "provider.h"
+#include "demo_tests.h"
 
-/* Helper: load provider */
-extern int32_t CRYPT_EAL_ProviderInit(void *, BSL_Param *, CRYPT_EAL_Func *,
-    CRYPT_EAL_Func **, void **);
+#define SM4_GCM_TAG_LEN 16
+#define SM4_GCM_LARGE_AAD_LEN 600
 
-static void hex_dump(const char *label, const uint8_t *buf, uint32_t len)
+/**
+ * SM4-GCM encrypt.
+ * On return: out[0..ctLen-1] = ciphertext, tag[0..15] = auth tag.
+ */
+static int gcm_encrypt(int buildin,
+                       const uint8_t *key, const uint8_t *iv,
+                       const uint8_t *aad, uint32_t aadLen,
+                       const uint8_t *in, uint32_t inLen,
+                       uint8_t *out, uint32_t *ctLen,
+                       uint8_t *tag)
 {
-    printf("%s (%u bytes): ", label, len);
-    for (uint32_t i = 0; i < len; i++) {
-        printf("%02x", buf[i]);
+    CRYPT_EAL_CipherCtx *ctx = buildin
+        ? CRYPT_EAL_CipherNewCtx(CRYPT_CIPHER_SM4_GCM)
+        : CRYPT_EAL_ProviderCipherNewCtx(Demo_GetLibCtx(), CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
+    if (ctx == NULL) {
+        printf("[sm4gcm] Enc NewCtx error\n");
+        return -1;
     }
-    printf("\n");
+    int ret = CRYPT_EAL_CipherInit(ctx, key, 16, iv, 12, true);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Enc CipherInit error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_AAD, (void *)aad, aadLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Enc SET_AAD error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+
+    uint32_t outLen = inLen; /* max ciphertext capacity */
+    uint32_t updateLen = outLen;
+    ret = CRYPT_EAL_CipherUpdate(ctx, in, inLen, out, &updateLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Enc Update error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+
+    if (!buildin) {
+        uint32_t finalLen = outLen - updateLen;
+        ret = CRYPT_EAL_CipherFinal(ctx, out + updateLen, &finalLen);
+        if (ret != CRYPT_SUCCESS) {
+            printf("[sm4gcm] Enc Final error: 0x%x\n", ret);
+            CRYPT_EAL_CipherFreeCtx(ctx);
+            return -1;
+        }
+        updateLen += finalLen;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_GET_TAG, tag, SM4_GCM_TAG_LEN);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Enc GET_TAG error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    *ctLen = updateLen;
+    CRYPT_EAL_CipherFreeCtx(ctx);
+    return 0;
 }
 
-int main(void)
+/**
+ * SM4-GCM decrypt.
+ * in/inLen = ciphertext (without tag). tag = expected auth tag.
+ */
+static int gcm_decrypt(int buildin,
+                       const uint8_t *key, const uint8_t *iv,
+                       const uint8_t *aad, uint32_t aadLen,
+                       const uint8_t *in, uint32_t inLen,
+                       const uint8_t *tag,
+                       uint8_t *out, uint32_t *outLen)
 {
-    BSL_ERR_Init();
-
-    /* --- Load provider --- */
-    const char *libPath = getenv("SDF_LIB_PATH");
-    if (libPath == NULL) {
-        fprintf(stderr, "SDF_LIB_PATH not set\n");
-        return 1;
+    CRYPT_EAL_CipherCtx *ctx = buildin
+        ? CRYPT_EAL_CipherNewCtx(CRYPT_CIPHER_SM4_GCM)
+        : CRYPT_EAL_ProviderCipherNewCtx(Demo_GetLibCtx(), CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
+    if (ctx == NULL) {
+        printf("[sm4gcm] Dec NewCtx error\n");
+        return -1;
+    }
+    int ret = CRYPT_EAL_CipherInit(ctx, key, 16, iv, 12, false);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Dec CipherInit error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_AAD, (void *)aad, aadLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Dec SET_AAD error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAG, (void *)tag, SM4_GCM_TAG_LEN);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Dec SET_TAG error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
     }
 
-    CRYPT_EAL_LibCtx *libCtx = CRYPT_EAL_LibCtxNew();
-    if (libCtx == NULL) {
-        fprintf(stderr, "LibCtxNew failed\n");
-        return 1;
+    uint32_t updateLen = *outLen;
+    ret = CRYPT_EAL_CipherUpdate(ctx, in, inLen, out, &updateLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Dec Update error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
     }
 
-    BSL_Param provParams[2] = {
-        {CRYPT_CTRL_LIB_PATH, BSL_PARAM_TYPE_OCTETS, (void *)libPath, strlen(libPath), 0},
-        BSL_PARAM_END
-    };
-    int ret = CRYPT_EAL_ProviderLoad(libCtx, BSL_SAL_LIB_FMT_LIBSO, "SDFProv", provParams, NULL);
-    if (ret != 0) {
-        fprintf(stderr, "ProviderLoad failed: 0x%x\n", ret);
-        CRYPT_EAL_LibCtxFree(libCtx);
-        return 1;
+    uint32_t finalLen = *outLen - updateLen;
+    ret = CRYPT_EAL_CipherFinal(ctx, out + updateLen, &finalLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] Dec Final / tag verify error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    CRYPT_EAL_CipherFreeCtx(ctx);
+    updateLen += finalLen;
+    *outLen = updateLen;
+    return 0;
+}
+
+static int expect_get_tag_fail(CRYPT_EAL_CipherCtx *ctx, const char *phase)
+{
+    uint8_t tag[SM4_GCM_TAG_LEN] = {0};
+    int32_t ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_GET_TAG, tag, sizeof(tag));
+    if (ret == CRYPT_SUCCESS) {
+        printf("[sm4gcm] GET_TAG unexpectedly succeeded %s\n", phase);
+        return -1;
+    }
+    return 0;
+}
+
+static int gcm_provider_tag_state_test(const uint8_t *key, const uint8_t *iv,
+                                       const uint8_t *aad, uint32_t aadLen,
+                                       const uint8_t *plain, uint32_t plainLen)
+{
+    CRYPT_EAL_CipherCtx *ctx = CRYPT_EAL_ProviderCipherNewCtx(Demo_GetLibCtx(), CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
+    if (ctx == NULL) {
+        printf("[sm4gcm] tag state NewCtx error\n");
+        return -1;
     }
 
-    /* --- Test data --- */
-    uint8_t key[16] = {
+    uint8_t out[64] = {0};
+    uint8_t tag[SM4_GCM_TAG_LEN] = {0};
+    uint32_t outLen = sizeof(out);
+    int32_t ret = CRYPT_EAL_CipherInit(ctx, key, 16, iv, 12, true);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag state Init error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_AAD, (void *)aad, aadLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag state SET_AAD error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherUpdate(ctx, plain, plainLen, out, &outLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag state Update error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_get_tag_fail(ctx, "before Final") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+
+    uint32_t finalLen = sizeof(out) - outLen;
+    ret = CRYPT_EAL_CipherFinal(ctx, out + outLen, &finalLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag state Final error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_GET_TAG, tag, sizeof(tag));
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag state GET_TAG after Final error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+
+    ret = CRYPT_EAL_CipherInit(ctx, key, 16, iv, 12, true);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag state Reinit error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_get_tag_fail(ctx, "after reinit before Final") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+
+    CRYPT_EAL_CipherFreeCtx(ctx);
+    printf("[sm4gcm] tag state checks ok\n");
+    return 0;
+}
+
+int test_sm4_gcm(void)
+{
+    static const uint8_t key[16] = {
         0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
         0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10
     };
-    uint8_t iv[12] = {
+    static const uint8_t iv[12] = {
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
         0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B
     };
-    uint8_t aad[] = "SDF-Provider GCM Test AAD";
-    uint8_t plaintext[] = "Hello, SM4-GCM authenticated encryption!";
-    uint32_t ptLen = strlen((char *)plaintext);
+    static const uint8_t aad[] = "SDF-Provider GCM AAD";
+    static const uint8_t plain[16] = {
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10
+    };
+    uint32_t aadLen = sizeof(aad) - 1;
+    uint8_t largeAad[SM4_GCM_LARGE_AAD_LEN];
+    uint8_t ct[64], pt[64], tag[SM4_GCM_TAG_LEN];
+    uint32_t ctLen, ptLen;
 
-    uint8_t ciphertext[256] = {0};
-    uint8_t lastEncBuf[16]  = {0};
-    uint8_t tag[16]         = {0};
-    uint32_t ctLen = 0, lastEncLen = sizeof(lastEncBuf), tagLen = 16;
-
-    printf("=== SM4-GCM Encryption ===\n");
-    hex_dump("Key      ", key, sizeof(key));
-    hex_dump("IV       ", iv,  sizeof(iv));
-    hex_dump("AAD      ", aad, strlen((char *)aad));
-    hex_dump("Plaintext", plaintext, ptLen);
-
-    /* ---- ENCRYPT ---- */
-    CRYPT_EAL_CipherCtx *encCtx =
-        CRYPT_EAL_ProviderCipherNewCtx(libCtx, CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
-    if (encCtx == NULL) {
-        fprintf(stderr, "CipherNewCtx (enc) failed\n");
-        goto cleanup;
+    for (uint32_t i = 0; i < sizeof(largeAad); i++) {
+        largeAad[i] = (uint8_t)(i ^ (i >> 3));
     }
 
-    /* 1. Set AAD before InitCtx */
-    ret = CRYPT_EAL_CipherCtrl(encCtx, CRYPT_CTRL_SET_AAD, aad, strlen((char *)aad));
-    if (ret != 0) { fprintf(stderr, "SET_AAD failed: 0x%x\n", ret); goto cleanup_enc; }
+    /* provider enc -> buildin dec */
+    if (gcm_encrypt(0, key, iv, aad, aadLen,
+                    plain, sizeof(plain), ct, &ctLen, tag) != 0) {
+        return -1;
+    }
+    ptLen = sizeof(pt);
+    if (gcm_decrypt(1, key, iv, aad, aadLen,
+                    ct, ctLen, tag, pt, &ptLen) != 0) {
+        return -1;
+    }
+    if (ptLen != sizeof(plain) || memcmp(pt, plain, sizeof(plain)) != 0) {
+        printf("[sm4gcm] test1 mismatch\n");
+        return -1;
+    }
+    printf("[sm4gcm] provider enc -> buildin dec ok\n");
 
-    /* 2. InitCtx with key + IV, enc=true */
-    ret = CRYPT_EAL_CipherInit(encCtx, key, sizeof(key), iv, sizeof(iv), true);
-    if (ret != 0) { fprintf(stderr, "CipherInit (enc) failed: 0x%x\n", ret); goto cleanup_enc; }
+    /* buildin enc -> provider dec */
+    if (gcm_encrypt(1, key, iv, aad, aadLen,
+                    plain, sizeof(plain), ct, &ctLen, tag) != 0) {
+        return -1;
+    }
+    ptLen = sizeof(pt);
+    if (gcm_decrypt(0, key, iv, aad, aadLen,
+                    ct, ctLen, tag, pt, &ptLen) != 0) {
+        return -1;
+    }
+    if (ptLen != sizeof(plain) || memcmp(pt, plain, sizeof(plain)) != 0) {
+        printf("[sm4gcm] test2 mismatch\n");
+        return -1;
+    }
+    printf("[sm4gcm] buildin enc -> provider dec ok\n");
 
-    /* 3. Update (encrypt) */
-    ctLen = sizeof(ciphertext);
-    ret = CRYPT_EAL_CipherUpdate(encCtx, plaintext, ptLen, ciphertext, &ctLen);
-    if (ret != 0) { fprintf(stderr, "CipherUpdate (enc) failed: 0x%x\n", ret); goto cleanup_enc; }
+    /* provider large AAD enc -> buildin dec */
+    if (gcm_encrypt(0, key, iv, largeAad, sizeof(largeAad),
+                    plain, sizeof(plain), ct, &ctLen, tag) != 0) {
+        return -1;
+    }
+    ptLen = sizeof(pt);
+    if (gcm_decrypt(1, key, iv, largeAad, sizeof(largeAad),
+                    ct, ctLen, tag, pt, &ptLen) != 0) {
+        return -1;
+    }
+    if (ptLen != sizeof(plain) || memcmp(pt, plain, sizeof(plain)) != 0) {
+        printf("[sm4gcm] large aad test1 mismatch\n");
+        return -1;
+    }
+    printf("[sm4gcm] provider large AAD enc -> buildin dec ok\n");
 
-    /* 4. Final - also captures remaining bytes + tag internally */
-    lastEncLen = sizeof(lastEncBuf);
-    ret = CRYPT_EAL_CipherFinal(encCtx, lastEncBuf, &lastEncLen);
-    if (ret != 0) { fprintf(stderr, "CipherFinal (enc) failed: 0x%x\n", ret); goto cleanup_enc; }
-    /* Append last enc bytes (usually 0 for GCM stream mode) */
-    memcpy(ciphertext + ctLen, lastEncBuf, lastEncLen);
-    ctLen += lastEncLen;
+    /* buildin large AAD enc -> provider dec */
+    if (gcm_encrypt(1, key, iv, largeAad, sizeof(largeAad),
+                    plain, sizeof(plain), ct, &ctLen, tag) != 0) {
+        return -1;
+    }
+    ptLen = sizeof(pt);
+    if (gcm_decrypt(0, key, iv, largeAad, sizeof(largeAad),
+                    ct, ctLen, tag, pt, &ptLen) != 0) {
+        return -1;
+    }
+    if (ptLen != sizeof(plain) || memcmp(pt, plain, sizeof(plain)) != 0) {
+        printf("[sm4gcm] large aad test2 mismatch\n");
+        return -1;
+    }
+    printf("[sm4gcm] buildin large AAD enc -> provider dec ok\n");
 
-    /* 5. Get Tag */
-    ret = CRYPT_EAL_CipherCtrl(encCtx, CRYPT_CTRL_GET_TAG, tag, tagLen);
-    if (ret != 0) { fprintf(stderr, "GET_TAG failed: 0x%x\n", ret); goto cleanup_enc; }
-
-    hex_dump("Ciphertext", ciphertext, ctLen);
-    hex_dump("Tag       ", tag,        tagLen);
-
-    CRYPT_EAL_CipherFreeCtx(encCtx);
-    encCtx = NULL;
-
-    /* ---- DECRYPT ---- */
-    printf("\n=== SM4-GCM Decryption ===\n");
-
-    uint8_t decrypted[256] = {0};
-    uint32_t decLen = 0, lastDecLen = 0;
-
-    CRYPT_EAL_CipherCtx *decCtx =
-        CRYPT_EAL_ProviderCipherNewCtx(libCtx, CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
-    if (decCtx == NULL) {
-        fprintf(stderr, "CipherNewCtx (dec) failed\n");
-        goto cleanup;
+    if (gcm_provider_tag_state_test(key, iv, aad, aadLen, plain, sizeof(plain)) != 0) {
+        return -1;
     }
 
-    /* 1. Set expected Tag before InitCtx (SM4-GCM specific) */
-    ret = CRYPT_EAL_CipherCtrl(decCtx, CRYPT_CTRL_SET_TAG, tag, tagLen);
-    if (ret != 0) { fprintf(stderr, "SET_TAG failed: 0x%x\n", ret); goto cleanup_dec; }
-
-    /* 2. Set AAD before InitCtx */
-    ret = CRYPT_EAL_CipherCtrl(decCtx, CRYPT_CTRL_SET_AAD, aad, strlen((char *)aad));
-    if (ret != 0) { fprintf(stderr, "SET_AAD (dec) failed: 0x%x\n", ret); goto cleanup_dec; }
-
-    /* 3. InitCtx with same key + IV, enc=false */
-    ret = CRYPT_EAL_CipherInit(decCtx, key, sizeof(key), iv, sizeof(iv), false);
-    if (ret != 0) { fprintf(stderr, "CipherInit (dec) failed: 0x%x\n", ret); goto cleanup_dec; }
-
-    /* 4. Update (decrypt) */
-    decLen = sizeof(decrypted);
-    ret = CRYPT_EAL_CipherUpdate(decCtx, ciphertext, ctLen, decrypted, &decLen);
-    if (ret != 0) { fprintf(stderr, "CipherUpdate (dec) failed: 0x%x\n", ret); goto cleanup_dec; }
-
-    /* 5. Final - device verifies tag internally */
-    lastDecLen = sizeof(decrypted) - decLen;
-    ret = CRYPT_EAL_CipherFinal(decCtx, decrypted + decLen, &lastDecLen);
-    if (ret != 0) { fprintf(stderr, "CipherFinal (dec) / tag verification FAILED: 0x%x\n", ret); goto cleanup_dec; }
-    decLen += lastDecLen;
-
-    hex_dump("Decrypted", decrypted, decLen);
-
-    /* Verify */
-    if (decLen == ptLen && memcmp(decrypted, plaintext, ptLen) == 0) {
-        printf("\n[PASS] Plaintext matches!\n");
-    } else {
-        printf("\n[FAIL] Plaintext mismatch!\n");
-    }
-
-cleanup_dec:
-    CRYPT_EAL_CipherFreeCtx(decCtx);
-    goto cleanup;
-
-cleanup_enc:
-    CRYPT_EAL_CipherFreeCtx(encCtx);
-
-cleanup:
-    CRYPT_EAL_LibCtxFree(libCtx);
-    BSL_ERR_DeInit();
-    return ret;
+    return 0;
 }
