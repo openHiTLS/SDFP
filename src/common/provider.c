@@ -1,5 +1,6 @@
 #include <string.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #include "bsl_sal.h"
 #include "bsl_errno.h"
@@ -13,6 +14,8 @@
 #include "provider.h"
 #include "providerimpl.h"
 #include "sdf_dl.h"
+
+#define SDF_LIB_PATH_ENV "SDF_LIB_PATH"
 
 const CRYPT_EAL_AlgInfo g_EalKeyMgmt[] = {
     {CRYPT_PKEY_SM2, g_EalKeyMgmtSm2, CRYPT_EAL_ATTR},
@@ -151,6 +154,49 @@ static int32_t ParseProviderUint32(BSL_Param *param, int32_t id, uint32_t *value
     return CRYPT_SUCCESS;
 }
 
+static int32_t CopyStringValue(const void *value, uint32_t valueLen, char **copy)
+{
+    if (copy == NULL) {
+        return CRYPT_INVALID_ARG;
+    }
+    *copy = NULL;
+    if (value == NULL || valueLen == 0) {
+        return CRYPT_SUCCESS;
+    }
+    char *tmp = BSL_SAL_Malloc(valueLen + 1u);
+    if (tmp == NULL) {
+        return BSL_MALLOC_FAIL;
+    }
+    memcpy(tmp, value, valueLen);
+    tmp[valueLen] = '\0';
+    *copy = tmp;
+    return CRYPT_SUCCESS;
+}
+
+static int32_t CopySdfLibPath(BSL_Param *param, char **sdfLibPath)
+{
+    if (sdfLibPath == NULL) {
+        return CRYPT_INVALID_ARG;
+    }
+    *sdfLibPath = NULL;
+    if (param != NULL) {
+        BSL_Param *libPathParam = BSL_PARAM_FindParam(param, SDFP_PARAM_SDF_LIB_PATH);
+        if (libPathParam != NULL && libPathParam->value != NULL && libPathParam->valueLen > 0) {
+            return CopyStringValue(libPathParam->value, libPathParam->valueLen, sdfLibPath);
+        }
+    }
+
+    const char *envLibPath = getenv(SDF_LIB_PATH_ENV);
+    if (envLibPath == NULL || envLibPath[0] == '\0') {
+        return CRYPT_SUCCESS;
+    }
+    size_t envLen = strlen(envLibPath);
+    if (envLen > UINT32_MAX) {
+        return CRYPT_INVALID_ARG;
+    }
+    return CopyStringValue(envLibPath, (uint32_t)envLen, sdfLibPath);
+}
+
 int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
     CRYPT_EAL_Func *capFuncs, CRYPT_EAL_Func **outFuncs, void **provCtx)
 {
@@ -173,18 +219,11 @@ int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
         return ret;
     }
 
-    /* Parse SDF library path from provider params and load via dlopen */
+    /* Parse SDF library path from provider params or the SDF_LIB_PATH environment variable. */
     char *sdfLibPath = NULL;
-    if (param != NULL) {
-        BSL_Param *libPathParam = BSL_PARAM_FindParam(param, SDFP_PARAM_SDF_LIB_PATH);
-        if (libPathParam != NULL && libPathParam->value != NULL && libPathParam->valueLen > 0) {
-            sdfLibPath = BSL_SAL_Malloc(libPathParam->valueLen + 1);
-            if (sdfLibPath == NULL) {
-                return BSL_MALLOC_FAIL;
-            }
-            memcpy(sdfLibPath, libPathParam->value, libPathParam->valueLen);
-            sdfLibPath[libPathParam->valueLen] = '\0';
-        }
+    ret = CopySdfLibPath(param, &sdfLibPath);
+    if (ret != CRYPT_SUCCESS) {
+        return ret;
     }
     if (sdfLibPath == NULL) {
         SDFP_LOG(SDFP_ERR_NULL_INPUT);
