@@ -32,6 +32,16 @@ static const uint8_t g_sm4Plain[SM4_BLOCK_SIZE] = {
     0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10
 };
 
+static int SM4_SetNoPadding(CRYPT_EAL_CipherCtx *ctx, const char *op)
+{
+    int32_t ret = CRYPT_EAL_CipherSetPadding(ctx, CRYPT_PADDING_NONE);
+    if (ret != CRYPT_SUCCESS) {
+        printf("%s SetPadding(NONE) error, ret=%08x\n", op, ret);
+        return -1;
+    }
+    return 0;
+}
+
 static int SM4_Encrypt(int32_t cipherId, const uint8_t *key, const uint8_t *iv,
                        const uint8_t *plain, uint32_t plainLen,
                        uint8_t *cipher, uint32_t *cipherLen, int32_t buildin)
@@ -45,6 +55,10 @@ static int SM4_Encrypt(int32_t cipherId, const uint8_t *key, const uint8_t *iv,
     }
     uint32_t ivLen = (cipherId == CRYPT_CIPHER_SM4_ECB) ? 0 : 16;
     int32_t ret = CRYPT_EAL_CipherInit(ctx, key, SM4_KEY_SIZE, iv, ivLen, true);
+    if (ret == CRYPT_SUCCESS && SM4_SetNoPadding(ctx, "Encrypt") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
     if (ret == CRYPT_SUCCESS) {
         *cipherLen = 32;
         ret = CRYPT_EAL_CipherUpdate(ctx, plain, plainLen, cipher, cipherLen);
@@ -75,6 +89,10 @@ static int SM4_Decrypt(int32_t cipherId, const uint8_t *key, const uint8_t *iv,
     }
     uint32_t ivLen = (cipherId == CRYPT_CIPHER_SM4_ECB) ? 0 : 16;
     int32_t ret = CRYPT_EAL_CipherInit(ctx, key, SM4_KEY_SIZE, iv, ivLen, false);
+    if (ret == CRYPT_SUCCESS && SM4_SetNoPadding(ctx, "Decrypt") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
     if (ret == CRYPT_SUCCESS) {
         *plainLen = 32;
         ret = CRYPT_EAL_CipherUpdate(ctx, cipher, cipherLen, plain, plainLen);

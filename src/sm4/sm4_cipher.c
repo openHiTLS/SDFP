@@ -333,6 +333,24 @@ static int32_t SDFP_SM4_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLen)
             }
             *(uint8_t *)val = SM4_BLOCK_SIZE;
             return CRYPT_SUCCESS;
+        case CRYPT_CTRL_SET_PADDING: {
+            if (val == NULL || valLen != sizeof(int32_t)) {
+                SDFP_LOG(CRYPT_INVALID_ARG);
+                return CRYPT_INVALID_ARG;
+            }
+            if (*(int32_t *)val != CRYPT_PADDING_NONE) {
+                SDFP_LOG(CRYPT_EAL_PADDING_NOT_SUPPORT);
+                return CRYPT_EAL_PADDING_NOT_SUPPORT;
+            }
+            return CRYPT_SUCCESS;
+        }
+        case CRYPT_CTRL_GET_PADDING:
+            if (val == NULL || valLen != sizeof(int32_t)) {
+                SDFP_LOG(CRYPT_INVALID_ARG);
+                return CRYPT_INVALID_ARG;
+            }
+            *(int32_t *)val = CRYPT_PADDING_NONE;
+            return CRYPT_SUCCESS;
         case CRYPT_CTRL_SET_KEK_ID: {
             if (val == NULL || valLen != sizeof(uint32_t)) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
