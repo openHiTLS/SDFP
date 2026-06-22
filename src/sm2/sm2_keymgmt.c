@@ -99,14 +99,19 @@ static int32_t CRYPT_SM2_Gen(SDFP_SM2_Ctx *ctx)
                     128, ctx->userId, ctx->userIdLen,
                     &sdfSelfPub, &sdfTmpPub, &hAgreementHandle);
             int32_t accessRet = SDFP_SM2_ReleasePrivateKeyAccess(ctx);
+            if (accessRet != CRYPT_SUCCESS) {
+                if (ret != SDR_OK) {
+                    SDFP_LOG(ret);
+                }
+                SDFP_LOG(accessRet);
+                if (hAgreementHandle != NULL) {
+                    (void)SDF_DL_DestroyKey(ctx->hSessionHandle, hAgreementHandle);
+                }
+                return accessRet;
+            }
             if (ret != SDR_OK) {
                 SDFP_LOG(ret);
                 return SDFP_ERR_KEY_EXCHANGE;
-            }
-            if (accessRet != CRYPT_SUCCESS) {
-                SDFP_LOG(accessRet);
-                (void)SDF_DL_DestroyKey(ctx->hSessionHandle, hAgreementHandle);
-                return accessRet;
             }
 
             /* Save self ephemeral public key */

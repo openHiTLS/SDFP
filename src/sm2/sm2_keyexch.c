@@ -84,14 +84,19 @@ static int32_t CRYPT_SM2_KapComputeKey(SDFP_SM2_Ctx *selfCtx, const SDFP_SM2_Ctx
                 &sdfSponsorPub, &sdfSponsorTmpPub,
                 &sdfSelfPub, &sdfSelfTmpPub, &hKeyHandle);
         int32_t accessRet = SDFP_SM2_ReleasePrivateKeyAccess(selfCtx);
+        if (accessRet != CRYPT_SUCCESS) {
+            if (ret != SDR_OK) {
+                SDFP_LOG(ret);
+            }
+            SDFP_LOG(accessRet);
+            if (hKeyHandle != NULL) {
+                (void)SDF_DL_DestroyKey(selfCtx->hSessionHandle, hKeyHandle);
+            }
+            return accessRet;
+        }
         if (ret != SDR_OK) {
             SDFP_LOG(ret);
             return SDFP_ERR_KEY_EXCHANGE;
-        }
-        if (accessRet != CRYPT_SUCCESS) {
-            SDFP_LOG(accessRet);
-            (void)SDF_DL_DestroyKey(selfCtx->hSessionHandle, hKeyHandle);
-            return accessRet;
         }
 
         /* Save self public key if not set */
