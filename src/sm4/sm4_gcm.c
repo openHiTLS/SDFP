@@ -12,6 +12,7 @@
 /* SM4-GCM standard sizes */
 #define SM4_GCM_KEY_SIZE     16
 #define SM4_GCM_IV_SIZE      12   /* Standard GCM nonce: 12 bytes */
+#define SM4_GCM_TAG_MIN      12   /* Minimum accepted authentication tag length */
 #define SM4_GCM_TAG_MAX      16   /* Maximum tag length */
 
 typedef struct {
@@ -37,6 +38,7 @@ typedef struct {
     bool          initialized;
     bool          started;  /* SDF_DL_AuthEncInit/AuthDecInit has been called */
     bool          tagReady; /* Encryption tag is valid only after Final succeeds. */
+    bool          tagSet;   /* Decryption tag must be supplied explicitly before use. */
     bool          msgLenSet;
     uint64_t      msgLen;
 } SDFP_SM4_GCM_Ctx;
@@ -88,6 +90,7 @@ static void SDFP_SM4_GCM_CleanCtx(SDFP_SM4_GCM_Ctx *ctx)
     ctx->initialized = false;
     ctx->started = false;
     ctx->tagReady = false;
+    ctx->tagSet = false;
     ctx->msgLenSet = false;
     ctx->msgLen = 0;
 }
@@ -148,6 +151,7 @@ static int32_t SDFP_SM4_GCM_InitCtx(void *c, const uint8_t *key, uint32_t keyLen
     ctx->initialized = false;
     ctx->started = false;
     ctx->tagReady = false;
+    ctx->tagSet = false;
     ctx->msgLenSet = false;
     ctx->msgLen = 0;
 
@@ -172,6 +176,10 @@ static int32_t SDFP_SM4_GCM_InitCtx(void *c, const uint8_t *key, uint32_t keyLen
 
 static int32_t SDFP_SM4_GCM_SdfInit(SDFP_SM4_GCM_Ctx *ctx)
 {
+    if (!ctx->enc && !ctx->tagSet) {
+        SDFP_LOG(CRYPT_INVALID_ARG);
+        return CRYPT_INVALID_ARG;
+    }
     if (ctx->msgLen > UINT32_MAX) {
         SDFP_LOG(CRYPT_INVALID_ARG);
         return CRYPT_INVALID_ARG;
@@ -268,12 +276,15 @@ static int32_t SDFP_SM4_GCM_Final(void *c, uint8_t *out, uint32_t *outLen)
         }
         ret = SDF_DL_AuthEncFinal(ctx->hSessionHandle, lastOut, &lastLen, ctx->tag, &tagOutLen);
         if (ret == SDR_OK) {
+            if (tagOutLen < ctx->tagLen || tagOutLen > SM4_GCM_TAG_MAX) {
+                SDFP_LOG(CRYPT_INVALID_ARG);
+                return CRYPT_INVALID_ARG;
+            }
             if (lastOut != out && lastLen != 0) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }
             tmpLen = (lastOut == out) ? lastLen : 0;
-            ctx->tagLen = tagOutLen;
             ctx->tagReady = true;
         }
     } else {
@@ -302,6 +313,7 @@ static int32_t SDFP_SM4_GCM_DeinitCtx(void *c)
         ctx->initialized = false;
         ctx->started = false;
         ctx->tagReady = false;
+        ctx->tagSet = false;
         ctx->msgLenSet = false;
         ctx->msgLen = 0;
     }
@@ -357,12 +369,11 @@ static int32_t SDFP_SM4_GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLe
 
         case CRYPT_CTRL_GET_TAG:
             /* Return the authentication tag computed by SDF device. */
-            if (val == NULL || valLen == 0 || valLen > SM4_GCM_TAG_MAX || !ctx->enc || !ctx->tagReady) {
+            if (val == NULL || valLen < ctx->tagLen || valLen > SM4_GCM_TAG_MAX || !ctx->enc || !ctx->tagReady) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }
-            uint32_t copyLen = (valLen < ctx->tagLen) ? valLen : ctx->tagLen;
-            memcpy(val, ctx->tag, copyLen);
+            memcpy(val, ctx->tag, ctx->tagLen);
             return CRYPT_SUCCESS;
 
         case CRYPT_CTRL_SET_TAGLEN:
@@ -371,7 +382,7 @@ static int32_t SDFP_SM4_GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLe
                 return CRYPT_INVALID_ARG;
             }
             uint32_t reqLen = *(uint32_t *)val;
-            if (reqLen == 0 || reqLen > SM4_GCM_TAG_MAX) {
+            if (reqLen < SM4_GCM_TAG_MIN || reqLen > SM4_GCM_TAG_MAX) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }
@@ -380,12 +391,14 @@ static int32_t SDFP_SM4_GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLe
 
         case CRYPT_CTRL_SET_TAG:
             if (!ctx->initialized || ctx->enc || ctx->started || val == NULL || valLen == 0 ||
-                valLen > SM4_GCM_TAG_MAX) {
+                valLen < SM4_GCM_TAG_MIN || valLen > SM4_GCM_TAG_MAX) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }
+            BSL_SAL_CleanseData(ctx->tag, sizeof(ctx->tag));
             memcpy(ctx->tag, val, valLen);
             ctx->tagLen = valLen;
+            ctx->tagSet = true;
             return CRYPT_SUCCESS;
 
 

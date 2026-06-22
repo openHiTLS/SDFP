@@ -3,7 +3,10 @@
 
 #include <string.h>
 
+#include "crypt_errno.h"
 #include "sdf_dl.h"
+#include "sdfp.h"
+#include "sdfp_errno.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -72,6 +75,30 @@ typedef struct {
     EccPubKey *tmpPubKey;    /* Self ephemeral public key (output of GENKEY) */
     void *hAgreementHandle;     /* Sponsor only: SDF agreement handle */
 } SDFP_SM2_Ctx;
+
+static inline int32_t SDFP_SM2_GetPrivateKeyAccess(SDFP_SM2_Ctx *ctx)
+{
+    if (ctx == NULL) {
+        return CRYPT_NULL_INPUT;
+    }
+    if (ctx->keyIndex == SDFP_INVALID_KEY_INDEX) {
+        return CRYPT_SM2_NO_PRVKEY;
+    }
+    if (ctx->pass == NULL || ctx->passLen == 0) {
+        return SDFP_ERR_MISSING_KEY_PASS;
+    }
+    int ret = SDF_DL_GetPrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex, ctx->pass, ctx->passLen);
+    return (ret == SDR_OK) ? CRYPT_SUCCESS : SDFP_ERR_GET_PRIV_ACCESS;
+}
+
+static inline int32_t SDFP_SM2_ReleasePrivateKeyAccess(SDFP_SM2_Ctx *ctx)
+{
+    if (ctx == NULL) {
+        return CRYPT_NULL_INPUT;
+    }
+    int ret = SDF_DL_ReleasePrivateKeyAccessRight(ctx->hSessionHandle, ctx->keyIndex);
+    return (ret == SDR_OK) ? CRYPT_SUCCESS : SDFP_ERR_RELEASE_PRIV_ACCESS;
+}
 
 /**
  * @ingroup sm2

@@ -17,6 +17,7 @@
 
 #include "demo_tests.h"
 
+#define SM4_GCM_TAG_MIN 12
 #define SM4_GCM_TAG_LEN 16
 #define SM4_GCM_LARGE_AAD_LEN 600
 
@@ -150,6 +151,16 @@ static int expect_get_tag_fail(CRYPT_EAL_CipherCtx *ctx, const char *phase)
     return 0;
 }
 
+static int expect_ctrl_fail(CRYPT_EAL_CipherCtx *ctx, int32_t cmd, void *val, uint32_t valLen, const char *name)
+{
+    int32_t ret = CRYPT_EAL_CipherCtrl(ctx, cmd, val, valLen);
+    if (ret == CRYPT_SUCCESS) {
+        printf("[sm4gcm] %s unexpectedly succeeded\n", name);
+        return -1;
+    }
+    return 0;
+}
+
 static int gcm_provider_tag_state_test(const uint8_t *key, const uint8_t *iv,
                                        const uint8_t *aad, uint32_t aadLen,
                                        const uint8_t *plain, uint32_t plainLen)
@@ -213,6 +224,89 @@ static int gcm_provider_tag_state_test(const uint8_t *key, const uint8_t *iv,
 
     CRYPT_EAL_CipherFreeCtx(ctx);
     printf("[sm4gcm] tag state checks ok\n");
+    return 0;
+}
+
+static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
+                                        const uint8_t *aad, uint32_t aadLen,
+                                        const uint8_t *plain, uint32_t plainLen)
+{
+    uint8_t out[64] = {0};
+    uint8_t tag[SM4_GCM_TAG_LEN] = {0};
+    uint8_t shortTag[SM4_GCM_TAG_MIN - 1] = {0};
+    uint32_t shortLen = sizeof(shortTag);
+    uint32_t outLen = sizeof(out);
+
+    CRYPT_EAL_CipherCtx *ctx = CRYPT_EAL_ProviderCipherNewCtx(Demo_GetLibCtx(), CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
+    if (ctx == NULL) {
+        printf("[sm4gcm] tag policy enc NewCtx error\n");
+        return -1;
+    }
+    int32_t ret = CRYPT_EAL_CipherInit(ctx, key, 16, iv, 12, true);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag policy enc Init error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAGLEN, &shortLen, sizeof(shortLen), "short SET_TAGLEN") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_AAD, (void *)aad, aadLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag policy SET_AAD error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherUpdate(ctx, plain, plainLen, out, &outLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag policy Update error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    uint32_t finalLen = sizeof(out) - outLen;
+    ret = CRYPT_EAL_CipherFinal(ctx, out + outLen, &finalLen);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag policy Final error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_GET_TAG, shortTag, sizeof(shortTag), "short GET_TAG") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_GET_TAG, tag, sizeof(tag));
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag policy full GET_TAG error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    CRYPT_EAL_CipherFreeCtx(ctx);
+
+    ctx = CRYPT_EAL_ProviderCipherNewCtx(Demo_GetLibCtx(), CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
+    if (ctx == NULL) {
+        printf("[sm4gcm] tag policy dec NewCtx error\n");
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherInit(ctx, key, 16, iv, 12, false);
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] tag policy dec Init error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAG, shortTag, sizeof(shortTag), "short SET_TAG") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    outLen = sizeof(out);
+    ret = CRYPT_EAL_CipherFinal(ctx, out, &outLen);
+    CRYPT_EAL_CipherFreeCtx(ctx);
+    if (ret == CRYPT_SUCCESS) {
+        printf("[sm4gcm] decrypt without SET_TAG unexpectedly succeeded\n");
+        return -1;
+    }
+
+    printf("[sm4gcm] tag policy checks ok\n");
     return 0;
 }
 
@@ -305,6 +399,9 @@ int test_sm4_gcm(void)
     printf("[sm4gcm] buildin large AAD enc -> provider dec ok\n");
 
     if (gcm_provider_tag_state_test(key, iv, aad, aadLen, plain, sizeof(plain)) != 0) {
+        return -1;
+    }
+    if (gcm_provider_tag_policy_test(key, iv, aad, aadLen, plain, sizeof(plain)) != 0) {
         return -1;
     }
 
