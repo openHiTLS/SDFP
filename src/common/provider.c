@@ -1,6 +1,5 @@
 #include <string.h>
 #include <stdbool.h>
-#include <stdlib.h>
 
 #include "bsl_sal.h"
 #include "bsl_errno.h"
@@ -14,8 +13,6 @@
 #include "provider.h"
 #include "providerimpl.h"
 #include "sdf_dl.h"
-
-#define SDF_LIB_PATH_ENV "SDF_LIB_PATH"
 
 const CRYPT_EAL_AlgInfo g_EalKeyMgmt[] = {
     {CRYPT_PKEY_SM2, g_EalKeyMgmtSm2, CRYPT_EAL_ATTR},
@@ -185,16 +182,7 @@ static int32_t CopySdfLibPath(BSL_Param *param, char **sdfLibPath)
             return CopyStringValue(libPathParam->value, libPathParam->valueLen, sdfLibPath);
         }
     }
-
-    const char *envLibPath = getenv(SDF_LIB_PATH_ENV);
-    if (envLibPath == NULL || envLibPath[0] == '\0') {
-        return CRYPT_SUCCESS;
-    }
-    size_t envLen = strlen(envLibPath);
-    if (envLen > UINT32_MAX) {
-        return CRYPT_INVALID_ARG;
-    }
-    return CopyStringValue(envLibPath, (uint32_t)envLen, sdfLibPath);
+    return CRYPT_SUCCESS;
 }
 
 int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
@@ -219,7 +207,7 @@ int32_t CRYPT_EAL_ProviderInit(CRYPT_EAL_ProvMgrCtx *mgrCtx, BSL_Param *param,
         return ret;
     }
 
-    /* Parse SDF library path from provider params or the SDF_LIB_PATH environment variable. */
+    /* Parse SDF library path only from explicit provider parameters. */
     char *sdfLibPath = NULL;
     ret = CopySdfLibPath(param, &sdfLibPath);
     if (ret != CRYPT_SUCCESS) {

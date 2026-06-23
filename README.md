@@ -9,8 +9,9 @@
   - `CRYPT_CTRL_REINIT_STATUS` 可在持有句柄时重置链路状态（可携带新 IV）。
 - **SM4-GCM**（AEAD）：
   - 底层调用 `SDF_AuthEncInit/Update/Final` 和 `SDF_AuthDecInit/Update/Final`。
-  - **加密调用顺序**：`InitCtx` → `CRYPT_CTRL_SET_AAD` → `Update` → `Final` → `CRYPT_CTRL_GET_TAG`
-  - **解密调用顺序**：`InitCtx` → `CRYPT_CTRL_SET_TAG`（期望 Tag）→ `CRYPT_CTRL_SET_AAD` → `Update` → `Final`（SDF 设备内部验 Tag）
+  - **加密调用顺序**：`InitCtx` → `CRYPT_CTRL_SET_TAGLEN` → `CRYPT_CTRL_SET_AAD` → `Update` → `Final` → `CRYPT_CTRL_GET_TAG`
+  - **解密调用顺序**：`InitCtx` → `CRYPT_CTRL_SET_TAG`（缓存期望 Tag 及其长度）→ `CRYPT_CTRL_SET_AAD` → `Update` → `Final`（SDF 设备内部验 Tag）
+  - Tag 长度默认是 0，表示未设置，开始 GCM 加解密时会报错；除 0 长度外，SDFP 只缓存并透传 Tag 长度，具体长度是否合法由底层 SDF 实现判断。
 
 ## 新增 demo
 - `sm3_hash`: 计算 "abc" 的 SM3 摘要并校验标准向量。
@@ -59,7 +60,7 @@
 - `BUILD_DEMOS`: 是否构建 demo，默认 `ON`
 - `SDFP_DEBUG`: 是否开启 provider 调试日志，默认 `OFF`；开启后 `SDFP_LOG` 会向 stderr 输出函数名、行号和错误码
 
-说明：本项目编译期不链接 SDF 动态库，而是在 Provider 初始化时通过 `SDF_LIB_PATH` 使用 `dlopen` 加载真实设备库。因此 `SDF_LIB_DIR` 和 `SDF_NAME` 不再是构建必需参数。
+说明：本项目编译期不链接 SDF 动态库，而是在 Provider 初始化时通过显式 `SDFP_PARAM_SDF_LIB_PATH` 参数使用 `dlopen` 加载真实设备库。demo 会从 `SDF_LIB_PATH` 读取路径并作为该参数传入 Provider。因此 `SDF_LIB_DIR` 和 `SDF_NAME` 不再是构建必需参数。
 
 ## 构建
 

@@ -17,7 +17,7 @@
 
 #include "demo_tests.h"
 
-#define TOTAL_TESTS 14
+#define TOTAL_TESTS 16
 
 int main(void)
 {
@@ -109,6 +109,14 @@ int main(void)
         printf("PASS: sm2_encrypt_cmd_internal_cross\n\n");
     }
 
+    printf("===== SM2 Exchange Cmd Internal Access Control =====\n");
+    if (test_sm2_exchange_cmd_internal_access_control() != 0) {
+        printf("FAIL: sm2_exchange_cmd_internal_access_control\n\n");
+        failed++;
+    } else {
+        printf("PASS: sm2_exchange_cmd_internal_access_control\n\n");
+    }
+
     if (Provider_Unload() != 0) {
         return -1;
     }
@@ -157,6 +165,14 @@ int main(void)
         failed++;
     } else {
         printf("PASS: sm2_encrypt_internal_cross\n\n");
+    }
+
+    printf("===== SM2 Exchange Internal Access Control =====\n");
+    if (test_sm2_exchange_internal_access_control() != 0) {
+        printf("FAIL: sm2_exchange_internal_access_control\n\n");
+        failed++;
+    } else {
+        printf("PASS: sm2_exchange_internal_access_control\n\n");
     }
 
     if (Provider_Unload() != 0) {

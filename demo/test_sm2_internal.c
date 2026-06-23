@@ -295,6 +295,160 @@ static int SM2_Internal_Sign_Without_Pass_Should_Fail(bool setByCmd, uint32_t ke
     return 0;
 }
 
+static int SM2_SetExchangeBase(CRYPT_EAL_PkeyCtx *ctx, bool setByCmd, uint32_t keyIndex,
+    int32_t server, const char *name)
+{
+    uint32_t keyUsage = KEY_USAGE_EXCH;
+    char *userId = "1234567812345678";
+    int32_t ret;
+
+    if (setByCmd) {
+        ret = CRYPT_EAL_PkeyCtrl(ctx, CRYPT_CTRL_KEY_INDEX, &keyIndex, sizeof(keyIndex));
+        if (ret != CRYPT_SUCCESS) {
+            printf("%s SetKeyIndex error, ret=%08x\n", name, ret);
+            return -1;
+        }
+    }
+
+    ret = CRYPT_EAL_PkeyCtrl(ctx, CRYPT_CTRL_KEY_USAGE, &keyUsage, sizeof(keyUsage));
+    if (ret != CRYPT_SUCCESS) {
+        printf("%s SetKeyUsage error, ret=%08x\n", name, ret);
+        return -1;
+    }
+
+    ret = CRYPT_EAL_PkeyCtrl(ctx, CRYPT_CTRL_SET_SM2_SERVER, &server, sizeof(server));
+    if (ret != CRYPT_SUCCESS) {
+        printf("%s SetServer error, ret=%08x\n", name, ret);
+        return -1;
+    }
+
+    ret = CRYPT_EAL_PkeyCtrl(ctx, CRYPT_CTRL_SET_SM2_USER_ID, userId, strlen(userId));
+    if (ret != CRYPT_SUCCESS) {
+        printf("%s SetUserId error, ret=%08x\n", name, ret);
+        return -1;
+    }
+
+    return 0;
+}
+
+static int SM2_SetFakeExchangePeer(CRYPT_EAL_PkeyCtx *ctx, const char *name)
+{
+    uint8_t point[65] = {0};
+    char *userId = "1234567812345678";
+    point[0] = 0x04;
+    for (uint32_t i = 1; i < sizeof(point); i++) {
+        point[i] = (uint8_t)i;
+    }
+
+    CRYPT_EAL_PkeyPub pub = { .id = CRYPT_PKEY_SM2, .key.eccPub = { point, sizeof(point) } };
+    int32_t ret = CRYPT_EAL_PkeySetPub(ctx, &pub);
+    if (ret != CRYPT_SUCCESS) {
+        printf("%s SetPub error, ret=%08x\n", name, ret);
+        return -1;
+    }
+    ret = CRYPT_EAL_PkeyCtrl(ctx, CRYPT_CTRL_EXCH_SET_TMP_PUBKEY, point, sizeof(point));
+    if (ret != CRYPT_SUCCESS) {
+        printf("%s SetTmpPubKey error, ret=%08x\n", name, ret);
+        return -1;
+    }
+    ret = CRYPT_EAL_PkeyCtrl(ctx, CRYPT_CTRL_SET_SM2_USER_ID, userId, strlen(userId));
+    if (ret != CRYPT_SUCCESS) {
+        printf("%s SetUserId error, ret=%08x\n", name, ret);
+        return -1;
+    }
+    return 0;
+}
+
+static int SM2_Internal_Exchange_Sponsor_Without_Pass_Should_Fail(bool setByCmd, uint32_t keyIndex)
+{
+    CRYPT_EAL_PkeyCtx *ctx = CRYPT_EAL_ProviderPkeyNewCtx(Demo_GetLibCtx(), CRYPT_PKEY_SM2,
+        CRYPT_EAL_PKEY_EXCH_OPERATE, "provider=SDFProv");
+    if (ctx == NULL) {
+        printf("InternalExchangeSponsorNoPass NewCtx error\n");
+        return -1;
+    }
+
+    if (SM2_SetExchangeBase(ctx, setByCmd, keyIndex, 1, "InternalExchangeSponsorNoPass") != 0 ||
+        SM2_ClearPass(ctx, "InternalExchangeSponsorNoPass") != 0) {
+        CRYPT_EAL_PkeyFreeCtx(ctx);
+        return -1;
+    }
+
+    int32_t ret = CRYPT_EAL_PkeyGen(ctx);
+    CRYPT_EAL_PkeyFreeCtx(ctx);
+    if (ret != SDFP_ERR_MISSING_KEY_PASS) {
+        printf("InternalExchangeSponsorNoPass unexpected ret=%08x\n", ret);
+        return -1;
+    }
+    return 0;
+}
+
+static int SM2_Internal_Exchange_Responder_Without_Pass_Should_Fail(bool setByCmd, uint32_t keyIndex)
+{
+    CRYPT_EAL_PkeyCtx *self = CRYPT_EAL_ProviderPkeyNewCtx(Demo_GetLibCtx(), CRYPT_PKEY_SM2,
+        CRYPT_EAL_PKEY_EXCH_OPERATE, "provider=SDFProv");
+    CRYPT_EAL_PkeyCtx *peer = CRYPT_EAL_ProviderPkeyNewCtx(Demo_GetLibCtx(), CRYPT_PKEY_SM2,
+        CRYPT_EAL_PKEY_EXCH_OPERATE, "provider=SDFProv");
+    if (self == NULL || peer == NULL) {
+        printf("InternalExchangeResponderNoPass NewCtx error\n");
+        CRYPT_EAL_PkeyFreeCtx(self);
+        CRYPT_EAL_PkeyFreeCtx(peer);
+        return -1;
+    }
+
+    if (SM2_SetExchangeBase(self, setByCmd, keyIndex, 0, "InternalExchangeResponderNoPass") != 0 ||
+        SM2_ClearPass(self, "InternalExchangeResponderNoPass") != 0 ||
+        SM2_SetFakeExchangePeer(peer, "InternalExchangeResponderNoPass") != 0) {
+        CRYPT_EAL_PkeyFreeCtx(self);
+        CRYPT_EAL_PkeyFreeCtx(peer);
+        return -1;
+    }
+
+    uint8_t out[sizeof(void *)] = {0};
+    uint32_t outLen = sizeof(out);
+    int32_t ret = CRYPT_EAL_PkeyComputeShareKey(self, peer, out, &outLen);
+    CRYPT_EAL_PkeyFreeCtx(self);
+    CRYPT_EAL_PkeyFreeCtx(peer);
+    if (ret != SDFP_ERR_MISSING_KEY_PASS) {
+        printf("InternalExchangeResponderNoPass unexpected ret=%08x\n", ret);
+        return -1;
+    }
+    return 0;
+}
+
+static int test_sm2_exchange_internal_access_control_impl(bool setByCmd)
+{
+    uint32_t keyIndex = 0;
+
+    printf("\n===== SM2 Exchange Internal Access Control Test =====\n");
+
+    if (setByCmd && SM2_GetEccKeyIndex(&keyIndex) != 0) {
+        return -1;
+    }
+
+    if (SM2_Internal_Exchange_Sponsor_Without_Pass_Should_Fail(setByCmd, keyIndex) != 0) {
+        printf("[sm2_internal] Exchange sponsor missing password check failed\n");
+        return -1;
+    }
+    if (SM2_Internal_Exchange_Responder_Without_Pass_Should_Fail(setByCmd, keyIndex) != 0) {
+        printf("[sm2_internal] Exchange responder missing password check failed\n");
+        return -1;
+    }
+
+    printf("[sm2_internal] Exchange missing password rejected ok\n");
+    return 0;
+}
+
+int test_sm2_exchange_cmd_internal_access_control(void)
+{
+    return test_sm2_exchange_internal_access_control_impl(true);
+}
+
+int test_sm2_exchange_internal_access_control(void)
+{
+    return test_sm2_exchange_internal_access_control_impl(false);
+}
+
 
 
 

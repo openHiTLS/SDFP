@@ -21,7 +21,9 @@ int test_sm2_encrypt(void);
 int test_sm2_sign(void);
 int test_sm2_sign_cmd_internal_cross(void);
 int test_sm2_encrypt_cmd_internal_cross(void);
+int test_sm2_exchange_cmd_internal_access_control(void);
 int test_sm2_sign_internal_cross(void);
 int test_sm2_encrypt_internal_cross(void);
+int test_sm2_exchange_internal_access_control(void);
 
 #endif /* DEMO_TESTS_H */
