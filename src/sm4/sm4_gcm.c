@@ -79,6 +79,12 @@ static void SDFP_SM4_GCM_CleanTag(SDFP_SM4_GCM_Ctx *ctx)
     ctx->tagSet = false;
 }
 
+static bool SDFP_SM4_GCM_IsValidTagLen(uint32_t tagLen)
+{
+    /* Byte lengths for 32-bit, 64-bit, and 96-128-bit tags. */
+    return tagLen == 4 || tagLen == 8 || (tagLen >= 12 && tagLen <= SM4_GCM_TAG_MAX);
+}
+
 /* Full cleanup: destroy key handle + close session + reset all state. */
 static void SDFP_SM4_GCM_CleanCtx(SDFP_SM4_GCM_Ctx *ctx)
 {
@@ -390,7 +396,7 @@ static int32_t SDFP_SM4_GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLe
                 return CRYPT_INVALID_ARG;
             }
             uint32_t reqLen = *(uint32_t *)val;
-            if (reqLen > SM4_GCM_TAG_MAX) {
+            if (!SDFP_SM4_GCM_IsValidTagLen(reqLen)) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }
@@ -401,8 +407,7 @@ static int32_t SDFP_SM4_GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLe
             return CRYPT_SUCCESS;
 
         case CRYPT_CTRL_SET_TAG:
-            if (!ctx->initialized || ctx->enc || ctx->started || val == NULL || valLen == 0 ||
-                valLen > SM4_GCM_TAG_MAX) {
+            if (!ctx->initialized || ctx->enc || ctx->started || val == NULL || !SDFP_SM4_GCM_IsValidTagLen(valLen)) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }

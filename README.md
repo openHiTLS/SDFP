@@ -11,7 +11,7 @@
   - 底层调用 `SDF_AuthEncInit/Update/Final` 和 `SDF_AuthDecInit/Update/Final`。
   - **加密调用顺序**：`InitCtx` → `CRYPT_CTRL_SET_TAGLEN` → `CRYPT_CTRL_SET_AAD` → `Update` → `Final` → `CRYPT_CTRL_GET_TAG`
   - **解密调用要求**：`InitCtx` 后、首次 `Update` / `Final` 前完成 `CRYPT_CTRL_SET_AAD`（如有 AAD）和 `CRYPT_CTRL_SET_TAG`（缓存期望 Tag 及其长度），两者顺序不限；随后 `Update` → `Final`（SDF 设备内部验 Tag）
-  - Tag 长度默认是 0，表示未设置，开始 GCM 加解密时会报错；SDFP 本地拒绝超过 16 字节的 Tag，短 Tag 是否支持由底层 SDF 实现判断。
+  - Tag 长度默认是 0，表示未设置，开始 GCM 加解密时会报错；SDFP 本地仅允许 32 bit、64 bit，以及 96 到 128 bit 间 8 的倍数长度 Tag（对应 4/8/12/13/14/15/16 字节）。
 
 ## 新增 demo
 - `sm3_hash`: 计算 "abc" 的 SM3 摘要并校验标准向量。
