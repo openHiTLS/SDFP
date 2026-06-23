@@ -18,8 +18,6 @@
 #include "demo_tests.h"
 
 #define SM4_GCM_TAG_LEN 16
-#define SM4_GCM_TOO_LONG_TAG_LEN 17
-#define SM4_GCM_SHORT_TAG_LEN 11
 #define SM4_GCM_LARGE_AAD_LEN 600
 
 /**
@@ -248,9 +246,13 @@ static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
 {
     uint8_t out[64] = {0};
     uint8_t tag[SM4_GCM_TAG_LEN] = {0};
-    uint8_t shortTag[SM4_GCM_SHORT_TAG_LEN] = {0};
-    uint8_t tooLongTag[SM4_GCM_TOO_LONG_TAG_LEN] = {0};
-    uint32_t shortLen = sizeof(shortTag);
+    uint8_t minTag[4] = {0};
+    uint8_t tag104[13] = {0};
+    uint8_t invalidTag[6] = {0};
+    uint8_t tooLongTag[17] = {0};
+    uint32_t minLen = sizeof(minTag);
+    uint32_t tag104Len = sizeof(tag104);
+    uint32_t invalidLen = sizeof(invalidTag);
     uint32_t tooLongLen = sizeof(tooLongTag);
     uint32_t outLen = sizeof(out);
 
@@ -289,9 +291,19 @@ static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
-    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAGLEN, &shortLen, sizeof(shortLen));
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAGLEN, &minLen, sizeof(minLen));
     if (ret != CRYPT_SUCCESS) {
-        printf("[sm4gcm] short SET_TAGLEN passthrough error: 0x%x\n", ret);
+        printf("[sm4gcm] min SET_TAGLEN error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAGLEN, &tag104Len, sizeof(tag104Len));
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] 104-bit SET_TAGLEN error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAGLEN, &invalidLen, sizeof(invalidLen), "invalid SET_TAGLEN") != 0) {
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
@@ -357,7 +369,7 @@ static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
-    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAG, shortTag, 0, "zero SET_TAG") != 0) {
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAG, minTag, 0, "zero SET_TAG") != 0) {
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
@@ -372,9 +384,19 @@ static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
-    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAG, shortTag, sizeof(shortTag));
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAG, invalidTag, sizeof(invalidTag), "invalid SET_TAG") != 0) {
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAG, minTag, sizeof(minTag));
     if (ret != CRYPT_SUCCESS) {
-        printf("[sm4gcm] short SET_TAG passthrough error: 0x%x\n", ret);
+        printf("[sm4gcm] min SET_TAG error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAG, tag104, sizeof(tag104));
+    if (ret != CRYPT_SUCCESS) {
+        printf("[sm4gcm] 104-bit SET_TAG error: 0x%x\n", ret);
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
