@@ -12,6 +12,7 @@
 /* SM4-GCM standard sizes */
 #define SM4_GCM_KEY_SIZE     16
 #define SM4_GCM_IV_SIZE      12   /* Standard GCM nonce: 12 bytes */
+#define SM4_GCM_TAG_MAX      16   /* Maximum authentication tag length */
 
 typedef struct {
     void         *hDeviceHandle;
@@ -29,7 +30,7 @@ typedef struct {
     /* Tag:
      *   Encryption: filled by GCM_Final from SDF_AuthEncFinal, read via GET_TAG
      *   Decryption: set via CRYPT_CTRL_SET_TAG after CipherInit, before first Update/Final */
-    uint8_t       *tag;
+    uint8_t       tag[SM4_GCM_TAG_MAX];
     uint32_t      tagLen;   /* 0 until caller configures a tag length or tag value. */
 
     bool          enc;
@@ -73,11 +74,7 @@ static void SDFP_SM4_GCM_CleanTag(SDFP_SM4_GCM_Ctx *ctx)
     if (ctx == NULL) {
         return;
     }
-    if (ctx->tag != NULL) {
-        BSL_SAL_CleanseData(ctx->tag, ctx->tagLen);
-        BSL_SAL_Free(ctx->tag);
-        ctx->tag = NULL;
-    }
+    BSL_SAL_CleanseData(ctx->tag, sizeof(ctx->tag));
     ctx->tagReady = false;
     ctx->tagSet = false;
 }
@@ -184,7 +181,7 @@ static int32_t SDFP_SM4_GCM_InitCtx(void *c, const uint8_t *key, uint32_t keyLen
 
 static int32_t SDFP_SM4_GCM_SdfInit(SDFP_SM4_GCM_Ctx *ctx)
 {
-    if (ctx->tagLen == 0 || (!ctx->enc && (!ctx->tagSet || ctx->tag == NULL))) {
+    if (ctx->tagLen == 0 || (!ctx->enc && !ctx->tagSet)) {
         SDFP_LOG(CRYPT_INVALID_ARG);
         return CRYPT_INVALID_ARG;
     }
@@ -276,31 +273,24 @@ static int32_t SDFP_SM4_GCM_Final(void *c, uint8_t *out, uint32_t *outLen)
     if (ctx->enc) {
         uint8_t lastBuf[1];
         uint8_t *lastOut = out;
-        uint8_t *tag = NULL;
         unsigned int lastLen = tmpLen;
         unsigned int tagOutLen = ctx->tagLen;
         if (lastLen == 0) {
             lastOut = lastBuf;
             lastLen = sizeof(lastBuf);
         }
-        tag = (uint8_t *)BSL_SAL_Calloc(1u, ctx->tagLen);
-        if (tag == NULL) {
-            SDFP_LOG(CRYPT_MEM_ALLOC_FAIL);
-            return CRYPT_MEM_ALLOC_FAIL;
-        }
         SDFP_SM4_GCM_CleanTag(ctx);
-        ctx->tag = tag;
         ret = SDF_DL_AuthEncFinal(ctx->hSessionHandle, lastOut, &lastLen, ctx->tag, &tagOutLen);
         if (ret == SDR_OK) {
             if (tagOutLen != ctx->tagLen) {
-                SDFP_LOG(CRYPT_INVALID_ARG);
+                SDFP_LOG(SDFP_ERR_ENCRYPT);
                 SDFP_SM4_GCM_CleanTag(ctx);
-                return CRYPT_INVALID_ARG;
+                return SDFP_ERR_ENCRYPT;
             }
             if (lastOut != out && lastLen != 0) {
-                SDFP_LOG(CRYPT_INVALID_ARG);
+                SDFP_LOG(SDFP_ERR_ENCRYPT);
                 SDFP_SM4_GCM_CleanTag(ctx);
-                return CRYPT_INVALID_ARG;
+                return SDFP_ERR_ENCRYPT;
             }
             tmpLen = (lastOut == out) ? lastLen : 0;
             ctx->tagReady = true;
@@ -387,8 +377,7 @@ static int32_t SDFP_SM4_GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLe
 
         case CRYPT_CTRL_GET_TAG:
             /* Return the authentication tag computed by SDF device. */
-            if (val == NULL || valLen < ctx->tagLen || !ctx->enc || !ctx->tagReady ||
-                ctx->tag == NULL || ctx->tagLen == 0) {
+            if (val == NULL || valLen < ctx->tagLen || !ctx->enc || !ctx->tagReady || ctx->tagLen == 0) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }
@@ -401,30 +390,27 @@ static int32_t SDFP_SM4_GCM_Ctrl(void *c, int32_t cmd, void *val, uint32_t valLe
                 return CRYPT_INVALID_ARG;
             }
             uint32_t reqLen = *(uint32_t *)val;
-            if (ctx->tag != NULL && reqLen != ctx->tagLen) {
+            if (reqLen > SM4_GCM_TAG_MAX) {
+                SDFP_LOG(CRYPT_INVALID_ARG);
+                return CRYPT_INVALID_ARG;
+            }
+            if ((ctx->tagReady || ctx->tagSet) && reqLen != ctx->tagLen) {
                 SDFP_SM4_GCM_CleanTag(ctx);
             }
             ctx->tagLen = reqLen;
             return CRYPT_SUCCESS;
 
         case CRYPT_CTRL_SET_TAG:
-            if (!ctx->initialized || ctx->enc || ctx->started || val == NULL || valLen == 0) {
+            if (!ctx->initialized || ctx->enc || ctx->started || val == NULL || valLen == 0 ||
+                valLen > SM4_GCM_TAG_MAX) {
                 SDFP_LOG(CRYPT_INVALID_ARG);
                 return CRYPT_INVALID_ARG;
             }
-            uint8_t *tag = (uint8_t *)BSL_SAL_Calloc(1u, valLen);
-            if (tag == NULL) {
-                SDFP_LOG(CRYPT_MEM_ALLOC_FAIL);
-                return CRYPT_MEM_ALLOC_FAIL;
-            }
-            memcpy(tag, val, valLen);
             SDFP_SM4_GCM_CleanTag(ctx);
-            ctx->tag = tag;
+            memcpy(ctx->tag, val, valLen);
             ctx->tagLen = valLen;
             ctx->tagSet = true;
             return CRYPT_SUCCESS;
-
-
         default:
             SDFP_LOG(CRYPT_EAL_CIPHER_CTRL_ERROR);
             return CRYPT_EAL_CIPHER_CTRL_ERROR;

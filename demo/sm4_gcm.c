@@ -18,6 +18,7 @@
 #include "demo_tests.h"
 
 #define SM4_GCM_TAG_LEN 16
+#define SM4_GCM_TOO_LONG_TAG_LEN 17
 #define SM4_GCM_SHORT_TAG_LEN 11
 #define SM4_GCM_LARGE_AAD_LEN 600
 
@@ -248,7 +249,9 @@ static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
     uint8_t out[64] = {0};
     uint8_t tag[SM4_GCM_TAG_LEN] = {0};
     uint8_t shortTag[SM4_GCM_SHORT_TAG_LEN] = {0};
+    uint8_t tooLongTag[SM4_GCM_TOO_LONG_TAG_LEN] = {0};
     uint32_t shortLen = sizeof(shortTag);
+    uint32_t tooLongLen = sizeof(tooLongTag);
     uint32_t outLen = sizeof(out);
 
     CRYPT_EAL_CipherCtx *ctx = CRYPT_EAL_ProviderCipherNewCtx(Demo_GetLibCtx(), CRYPT_CIPHER_SM4_GCM, "provider=SDFProv");
@@ -289,6 +292,10 @@ static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
     ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAGLEN, &shortLen, sizeof(shortLen));
     if (ret != CRYPT_SUCCESS) {
         printf("[sm4gcm] short SET_TAGLEN passthrough error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAGLEN, &tooLongLen, sizeof(tooLongLen), "overlong SET_TAGLEN") != 0) {
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
@@ -358,6 +365,10 @@ static int gcm_provider_tag_policy_test(const uint8_t *key, const uint8_t *iv,
     ret = CRYPT_EAL_CipherCtrl(ctx, CRYPT_CTRL_SET_TAGLEN, &tagLen, sizeof(tagLen));
     if (ret != CRYPT_SUCCESS) {
         printf("[sm4gcm] dec SET_TAGLEN error: 0x%x\n", ret);
+        CRYPT_EAL_CipherFreeCtx(ctx);
+        return -1;
+    }
+    if (expect_ctrl_fail(ctx, CRYPT_CTRL_SET_TAG, tooLongTag, sizeof(tooLongTag), "overlong SET_TAG") != 0) {
         CRYPT_EAL_CipherFreeCtx(ctx);
         return -1;
     }
