@@ -1,0 +1,90 @@
+name: sdfp-ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types:
+      - open
+      - update
+      - reopen
+    branches:
+      - main
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: [ubuntu-latest, x64, small]
+    steps:
+      - name: Checkout source code
+        uses: checkout
+
+      - name: Build dependencies with ASAN and run tests
+        run: |
+          set -euxo pipefail
+
+          test -f CMakeLists.txt
+          test -d src
+          test -d demo
+
+          git --version
+          gcc --version
+          cmake --version
+          ctest --version
+
+          deps_dir="$PWD/.ci-deps"
+          openhitls_dir="$deps_dir/openhitls"
+          sdfx_dir="$deps_dir/sdfx"
+
+          mkdir -p "$deps_dir"
+          test -d "$openhitls_dir/.git" || \
+            git clone --depth 1 https://gitcode.com/openHiTLS/openhitls.git "$openhitls_dir"
+          test -d "$sdfx_dir/.git" || \
+            git clone --depth 1 --branch simulator --single-branch \
+              https://gitcode.com/openHiTLS/sdfx.git "$sdfx_dir"
+
+          (
+            cd "$openhitls_dir/testcode/script"
+            bash build_hitls.sh asan
+          )
+
+          test -f "$openhitls_dir/build/libhitls_bsl.so"
+          test -f "$openhitls_dir/build/libhitls_crypto.so"
+          test -d "$openhitls_dir/include/bsl"
+          test -d "$openhitls_dir/include/crypto"
+
+          mkdir -p "$sdfx_dir/third_party"
+          test ! -e "$sdfx_dir/third_party/openhitls"
+          test ! -L "$sdfx_dir/third_party/openhitls"
+          ln -s "$openhitls_dir" "$sdfx_dir/third_party/openhitls"
+          cmake -S "$sdfx_dir" -B "$sdfx_dir/build-asan" \
+            -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address"
+          cmake --build "$sdfx_dir/build-asan" --parallel
+          test -f "$sdfx_dir/build-asan/libsdf_openhitls.so"
+
+          cmake -S . -B build-asan \
+            -DHITLS_DIR="$openhitls_dir" \
+            -DBUILD_DEMOS=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address"
+          cmake --build build-asan --parallel
+          test -f build-asan/libSDFProv.so
+          test -x build-asan/sdfp_demo
+
+          export LD_LIBRARY_PATH="$openhitls_dir/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export SDF_LIB_PATH="$sdfx_dir/build-asan/libsdf_openhitls.so"
+          export SDF_ECC_KEY_INDEX=1
+          export SDF_ECC_KEY_PASS='123abc!@'
+          export SDF_SM4_KEY_INDEX=4
+          export ASAN_OPTIONS="detect_leaks=1:halt_on_error=1"
+
+          ctest --test-dir build-asan --output-on-failure
